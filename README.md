@@ -435,8 +435,9 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
 - **CodeQL:** GitHub's default setup (no workflow file) for Python, JavaScript/TypeScript and GitHub
   Actions. Kotlin/Android needs the advanced setup (`templates/callers/codeql.yml` ->
   `codeql.yml`), with default setup turned off (`setup_repo.py --codeql advanced`): enabling
-  default setup disables an existing CodeQL workflow and blocks its uploads. CodeQL 2.27.6 analyses Kotlin **below 2.4.30**
-  only; a repository on a newer Kotlin fails the java-kotlin analysis until CodeQL catches up.
+  default setup disables an existing CodeQL workflow and blocks its uploads. CodeQL 2.27.6
+  analyses Kotlin **below 2.4.30** only; a repository on a newer Kotlin fails the java-kotlin
+  analysis until CodeQL catches up.
 - **CodeQL fix pull requests** (`codeql-fix-prs.yml`, daily and on demand): for each open alert it
   asks GitHub's Autofix API for a fix and opens a pull request from `security/codeql-<n>-<sha>`, or an
   issue (`Security: review CodeQL alert #<n>`) when no fix is possible. It never checks out or runs

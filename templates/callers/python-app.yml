@@ -81,16 +81,22 @@ jobs:
         run: |
           python - <<'PY'
           import os, re, sys, tomllib
-          text = open("pyproject.toml", encoding="utf-8").read()
+          version = os.environ["VERSION"]
+          with open("pyproject.toml", encoding="utf-8", newline="") as handle:
+              text = handle.read()
           project = tomllib.loads(text).get("project", {})
-          table = re.search(r"(?ms)^\[project\][ \t]*$(.*?)(?=^\[|\Z)", text)
-          line = re.compile(r'(?m)^version[ \t]*=[ \t]*"[^"\n]*"')
+          table = re.search(r"(?ms)^\[project\][ \t]*(?:#[^\r\n]*)?\r?$(.*?)(?=^\[|\Z)", text)
+          line = re.compile(r'(?m)^version[ \t]*=[ \t]*"[^"\r\n]*"')
           if "version" not in project or table is None or not line.search(table[1]):
               print('::error::pyproject.toml needs a static version = "..." line under [project]')
               sys.exit(1)
-          body = line.sub(f'version = "{os.environ["VERSION"]}"', table[1], count=1)
+          body = line.sub(lambda m: f'version = "{version}"', table[1], count=1)
           text = text[: table.start(1)] + body + text[table.end(1) :]
-          open("pyproject.toml", "w", encoding="utf-8").write(text)
+          with open("pyproject.toml", "w", encoding="utf-8", newline="") as handle:
+              handle.write(text)
+          if tomllib.loads(text).get("project", {}).get("version") != version:
+              print(f"::error::pyproject.toml's [project] version is not {version} after stamping")
+              sys.exit(1)
           PY
           python -m build --outdir dist
       - name: Upload
