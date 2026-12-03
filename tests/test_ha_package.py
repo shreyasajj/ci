@@ -1,6 +1,9 @@
 import json
+import runpy
+import sys
 import zipfile
 
+import ha_package
 import pytest
 from ha_package import build_zip, find_component, stamp_manifest, zip_name
 
@@ -71,3 +74,66 @@ def test_zip_is_reproducible(tmp_path):
     (comp / "__init__.py").touch()
     pb = build_zip(comp, "1.0.0", b)
     assert pa.read_bytes() == pb.read_bytes()
+
+
+def test_component_without_manifest_fails_clearly(tmp_path):
+    comp = make_repo(tmp_path)
+    (comp / "manifest.json").unlink()
+    with pytest.raises(SystemExit, match=r"manifest\.json"):
+        find_component(tmp_path)
+
+
+def test_hacs_without_filename_uses_component_name(tmp_path):
+    comp = make_repo(tmp_path, hacs={"name": "x"})
+    assert zip_name(tmp_path, comp) == "guest_wifi.zip"
+    (tmp_path / "hacs.json").write_text(json.dumps({"filename": None}))
+    assert zip_name(tmp_path, comp) == "guest_wifi.zip"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["../x.zip", "a/b.zip", "/abs.zip", "a\\b.zip", "x.tar", "x", "", ".zip.", "..", 5, ["x.zip"], True],
+)
+def test_hacs_filename_must_be_a_plain_zip_basename(tmp_path, bad):
+    comp = make_repo(tmp_path, hacs={"filename": bad})
+    with pytest.raises(SystemExit, match="filename"):
+        zip_name(tmp_path, comp)
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", '"x"', "null"])
+def test_malformed_hacs_json_fails_clearly(tmp_path, text):
+    comp = make_repo(tmp_path)
+    (tmp_path / "hacs.json").write_text(text)
+    with pytest.raises(SystemExit, match=r"hacs\.json"):
+        zip_name(tmp_path, comp)
+
+
+def test_unreadable_hacs_json_fails_clearly(tmp_path):
+    comp = make_repo(tmp_path)
+    (tmp_path / "hacs.json").write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(SystemExit, match=r"hacs\.json"):
+        zip_name(tmp_path, comp)
+
+
+def test_cli_prints_out_dir_slash_hacs_filename(tmp_path, capsys):
+    make_repo(tmp_path, hacs={"filename": "gw.zip"})
+    out = tmp_path / "dist" / "nested"
+    ha_package.main(["--version", "1.2.3", "--root", str(tmp_path), "--out", str(out)])
+    printed = capsys.readouterr().out.strip()
+    assert printed == str(out / "gw.zip")
+    with zipfile.ZipFile(printed) as z:
+        assert json.loads(z.read("manifest.json"))["version"] == "1.2.3"
+
+
+def test_cli_defaults_to_component_zip_name(tmp_path, capsys):
+    make_repo(tmp_path)
+    ha_package.main(["--version", "1.0.0", "--root", str(tmp_path), "--out", str(tmp_path / "o")])
+    assert capsys.readouterr().out.strip() == str(tmp_path / "o" / "guest_wifi.zip")
+
+
+def test_script_entry_point(tmp_path, monkeypatch, capsys):
+    make_repo(tmp_path)
+    argv = ["ha_package.py", "--version", "1.0.0", "--root", str(tmp_path), "--out", str(tmp_path / "o")]
+    monkeypatch.setattr(sys, "argv", argv)
+    runpy.run_path(ha_package.__file__, run_name="__main__")
+    assert capsys.readouterr().out.strip().endswith("guest_wifi.zip")
