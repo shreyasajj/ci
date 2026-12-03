@@ -28,6 +28,7 @@ jobs:
         actionlint: actionlint
         zizmor: zizmor --min-severity medium .github actions
         check_pins: python3 scripts/check_pins.py .github/workflows actions
+        caller templates: actionlint templates/callers/*.yml && zizmor --min-severity medium templates/callers/*.yml && python3 scripts/check_pins.py templates/callers
 
   example-python:
     permissions:
