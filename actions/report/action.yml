@@ -27,6 +27,11 @@ runs:
         pattern: ci-coverage-*
         path: ${{ github.workspace }}/.ci-report/coverage-in
 
+    # The report job has no checkout, so ReportGenerator cannot read the sources and logs
+    # "File ... does not exist (any more)" for every file. It logs that at Error level
+    # (CodeFile.AnalyzeFile), so only verbosity Off hides it; sourcedirs stays for path mapping.
+    # When a merge fails, "Explain coverage merge failure" repeats the combined merge with the
+    # default verbosity so the cause is in the log.
     # test-level uploads each coverage artifact flat (no subdirectories), so `*/*` matches exactly
     # the coverage files; `**` would also match the directories, which ReportGenerator rejects.
     # A failed merge does not stop the report: Render marks that level and fails the job.
@@ -39,6 +44,7 @@ runs:
         reports: .ci-report/coverage-in/ci-coverage-unit-*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
+        verbosity: "Off"
         targetdir: .ci-report/coverage/unit
 
     - name: Merge component coverage
@@ -50,6 +56,7 @@ runs:
         reports: .ci-report/coverage-in/ci-coverage-component-*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
+        verbosity: "Off"
         targetdir: .ci-report/coverage/component
 
     - name: Merge integration coverage
@@ -61,6 +68,7 @@ runs:
         reports: .ci-report/coverage-in/ci-coverage-integration-*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
+        verbosity: "Off"
         targetdir: .ci-report/coverage/integration
 
     - name: Merge combined coverage
@@ -72,7 +80,20 @@ runs:
         reports: .ci-report/coverage-in/*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
+        verbosity: "Off"
         targetdir: .ci-report/coverage/combined
+
+    - name: Explain coverage merge failure
+      if: >-
+        steps.merge-unit.outcome == 'failure' || steps.merge-component.outcome == 'failure' ||
+        steps.merge-integration.outcome == 'failure' || steps.merge-combined.outcome == 'failure'
+      continue-on-error: true
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
+      with:
+        reports: .ci-report/coverage-in/*/*
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        targetdir: .ci-report/coverage-explain
 
     - name: Render report
       if: always()

@@ -405,3 +405,25 @@ def test_cli_rejects_unknown_coverage_failed(tmp_path):
             ]
         )
     assert exc.value.code == 2
+
+
+def test_cli_test_rows_are_relative_and_carry_their_id(tmp_path, capsys):
+    res = tmp_path / "res"
+    for name in ("a", "b"):
+        target = res / f"ci-tests-unit-{name}"
+        target.mkdir(parents=True)
+        (target / "junit.xml").write_text(
+            f'<testsuites><testcase file="/ws/{name}/tests/x.test.js" name="t">'
+            '<failure message="boom"/></testcase></testsuites>'
+        )
+        meta = {"id": name, "outcome": "failure"}
+        if name == "a":
+            meta["working-directory"] = "/ws/a"
+        (target / "outcome.json").write_text(json.dumps(meta))
+    args = ["--title", "T", "--results", str(res), "--coverage", str(tmp_path / "cov"), "--root", "/ws"]
+    assert main(args) == 1
+    out = capsys.readouterr().out
+    assert "| a: tests/x.test.js | 0 | 1 |" in out
+    assert "| b: b/tests/x.test.js | 0 | 1 |" in out
+    assert "- **a: tests/x.test.js** `t`: boom" in out
+    assert "/ws/" not in out

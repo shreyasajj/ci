@@ -107,6 +107,9 @@ runs:
             "outcome": "success" if chdir_ok and os.environ["STATUS"] == "0" else "failure",
             "expected": expected,
         }
+        if chdir_ok:
+            # The report strips it from absolute test names such as node --test's file paths.
+            outcome["working-directory"] = os.getcwd()
         with open(os.path.join(out, "tests", "outcome.json"), "w", encoding="utf-8") as handle:
             json.dump(outcome, handle)
         PY

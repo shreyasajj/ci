@@ -132,6 +132,19 @@ def parse_junit(path: Path) -> list[TestCase]:
     return cases
 
 
+def relative(path: str, bases: list[str]) -> str:
+    """Path relative to the first base it lies under, with forward slashes; else path unchanged.
+
+    Empty bases and the filesystem root are ignored, so they never strip anything.
+    """
+    slashed = path.replace("\\", "/")
+    for base in bases:
+        base = base.replace("\\", "/").rstrip("/")
+        if base and slashed.startswith(base + "/"):
+            return slashed[len(base) + 1 :]
+    return path
+
+
 def _read_outcome(directory: Path) -> dict | None:
     """The directory's outcome.json, or None when it is missing or unusable."""
     try:
@@ -141,34 +154,45 @@ def _read_outcome(directory: Path) -> dict | None:
     return meta if isinstance(meta, dict) else None
 
 
-def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
-    """Combine the artifact directories of one test level into a LevelResult."""
+def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -> LevelResult:
+    """Combine the artifact directories of one test level into a LevelResult.
+
+    Rows of different artifacts never merge: when the level has several artifact ids, every row
+    and failed or skipped entry is named "<id>: <name>". Absolute names lose the working
+    directory recorded in outcome.json, else `root`.
+    """
     result = LevelResult(level)
     rows: dict[str, Row] = {}
     expected: list[str] = []
+    metas = [(directory, _read_outcome(directory)) for directory in artifact_dirs]
+    ids = {str(meta.get("id") or directory.name) if meta else directory.name for directory, meta in metas}
+    several = len(ids) > 1
 
     def row_for(key: str) -> Row:
         if key not in rows:
             rows[key] = Row(key, 0, 0, 0, None)
         return rows[key]
 
-    for directory in artifact_dirs:
-        meta = _read_outcome(directory)
-        missing = meta is None
-        if meta is None:
-            meta = {}
-            row_for(directory.name).note = NO_OUTCOME
+    for directory, found in metas:
+        missing = found is None
+        meta = found or {}
+        key = str(meta.get("id") or directory.name)
+        if missing:
+            row_for(key).note = NO_OUTCOME
         command_ok = meta.get("outcome") == "success"
         failed_before = len(result.failed)
-        key = str(meta.get("id") or directory.name)
+        cwd = meta.get("working-directory")
+        bases = [b for b in (cwd, root) if isinstance(b, str)]
+        prefix = f"{key}: " if several else ""
+
         names = meta.get("expected")
         if names is None:
             names = []
         invalid_expected = not (isinstance(names, list) and all(isinstance(n, str) for n in names))
         if not invalid_expected:
             for name in names:
-                if name not in expected:
-                    expected.append(name)
+                if prefix + name not in expected:
+                    expected.append(prefix + name)
         files = sorted(directory.rglob("*.xml"))
         if not files and not command_ok and not missing:
             row_for(key).note = row_for(key).note or NO_RESULTS_FAILED
@@ -176,12 +200,13 @@ def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
             try:
                 cases = parse_junit(file)
             except JunitError as err:
-                row = row_for(file.stem)
+                row = row_for(prefix + file.stem)
                 row.failed += 1
                 row.note = f"crashed ({cell(str(err))})"
-                result.failed.append(TestCase(file.stem, file.name, "failed", str(err)))
+                result.failed.append(TestCase(row.key, file.name, "failed", str(err)))
                 continue
             for case in cases:
+                case.row = prefix + relative(case.row, bases)
                 row = row_for(case.row)
                 if case.time is not None:
                     row.time = (row.time or 0.0) + case.time
