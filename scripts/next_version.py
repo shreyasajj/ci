@@ -123,6 +123,13 @@ def main(argv: list[str] | None = None) -> int:
     if initial is None:
         parser.error("--initial-version must be MAJOR.MINOR.PATCH")
 
+    if _git("rev-parse", "--is-shallow-repository").strip() == "true":
+        print(
+            "::error::Shallow clone: tags and history are incomplete. Check out with `fetch-depth: 0`.",
+            flush=True,
+        )
+        return 1
+
     tags = (parse_tag(t) for t in _git("tag", "--merged", "HEAD").split())
     latest = max((v for v in tags if v), default=None)
     commits = _read_commits(latest)

@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -91,7 +92,7 @@ def test_cli_in_temp_repo(tmp_path):
     git(repo, "tag", "v1.0.37")
     git(repo, "commit", "-q", "--allow-empty", "-m", "feat: x")
     out = tmp_path / "output"
-    env = {"PATH": __import__("os").environ["PATH"], "GITHUB_OUTPUT": str(out)}
+    env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}
     subprocess.run([sys.executable, str(SCRIPT)], cwd=repo, env=env, check=True)
     text = out.read_text()
     assert "version=1.1.0\n" in text
@@ -99,3 +100,59 @@ def test_cli_in_temp_repo(tmp_path):
     assert "release=true\n" in text
     assert "notes<<" in text
     assert "- feat: x (" in text
+
+
+def make_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "T")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "commit.gpgsign", "false")
+    return repo
+
+
+def run_cli(repo, tmp_path, *args):
+    out = tmp_path / "output"
+    env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    return result, (out.read_text() if out.exists() else "")
+
+
+def test_cli_head_already_tagged_writes_release_false(tmp_path):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
+    git(repo, "tag", "v1.0.0")
+    result, text = run_cli(repo, tmp_path)
+    assert result.returncode == 0
+    assert text == "release=false\n"
+
+
+def test_cli_no_tags_uses_initial_version(tmp_path):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "feat!: a")
+    result, text = run_cli(repo, tmp_path, "--initial-version", "0.3.0")
+    assert result.returncode == 0
+    assert "version=0.3.0\n" in text
+    assert "tag=v0.3.0\n" in text
+    assert "release=true\n" in text
+
+
+def test_cli_refuses_shallow_clone(tmp_path):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: b")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(clone))
+    result, text = run_cli(clone, tmp_path)
+    assert result.returncode != 0
+    assert "::error::" in result.stdout + result.stderr
+    assert "fetch-depth: 0" in result.stdout + result.stderr
+    assert text == ""
