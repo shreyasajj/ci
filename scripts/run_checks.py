@@ -50,15 +50,27 @@ def _log_name(name: str) -> str:
 
 def run_check(check: Check, log_dir: Path, cwd: Path) -> CheckResult:
     """Run one check, streaming its output to stdout (grouped) and to a log file."""
-    log = log_dir / _log_name(check.name)
+    base = _log_name(check.name)
+    log = log_dir / base
+    n = 1
+    while log.exists():  # distinct names can sanitize to the same file name
+        n += 1
+        log = log_dir / f"{n}-{base}"
     print(f"::group::{check.name}", flush=True)
     with log.open("wb") as handle:
-        proc = subprocess.Popen(
-            ["bash", "-eo", "pipefail", "-c", check.command],
-            cwd=cwd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        try:
+            proc = subprocess.Popen(
+                ["bash", "-eo", "pipefail", "-c", check.command],
+                cwd=cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+        except OSError as exc:
+            message = f"could not start the check: {exc}\n"
+            handle.write(message.encode())
+            sys.stdout.write(message)
+            print("::endgroup::", flush=True)
+            return CheckResult(check.name, "failure", log)
         assert proc.stdout is not None
         for chunk in iter(lambda: proc.stdout.readline(), b""):
             handle.write(chunk)

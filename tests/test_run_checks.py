@@ -61,3 +61,23 @@ def test_output_with_backticks_and_html_is_contained(tmp_path):
     out = render("Lint", [CheckResult("a", "failure", log)])
     assert "````\nx\n```\n</details>\ny" in out
     assert out.index("</details>\ny") < out.rindex("</details>")
+
+
+def test_log_names_unique_for_similar_names(tmp_path):
+    a = run_check(Check("a b", "echo one; false"), tmp_path, tmp_path)
+    b = run_check(Check("a_b", "echo two; false"), tmp_path, tmp_path)
+    assert a.log != b.log
+    assert a.log.read_text() == "one\n"
+    assert b.log.read_text() == "two\n"
+
+
+def test_missing_cwd_fails_cleanly(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    code = run_checks.main(
+        ["--title", "Lint", "--checks", "a: true\nb: true", "--cwd", str(tmp_path / "nope")]
+    )
+    out = capsys.readouterr().out
+    assert code == 1
+    assert out.count("::group::") == out.count("::endgroup::") == 2
+    assert "| a | ❌ failed |" in out and "| b | ❌ failed |" in out
+    assert "could not start the check" in out
