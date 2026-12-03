@@ -62,8 +62,22 @@ jobs:
         --reporter=default --reporter=junit --outputFile.junit="$CI_RESULTS_DIR/junit.xml"
       dependency-review: false
 
+  example-gradle:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gradle.yml
+    with:
+      name: example-gradle
+      working-directory: examples/gradle
+      env: |
+        EXAMPLE_ENV_CHECK=set by gradle-setup
+      unit: test jacocoTestReport
+      lint: |
+        compile: ./gradlew compileKotlin
+      dependency-review: false
+
   report:
-    needs: [self, example-python, example-node]
+    needs: [self, example-python, example-node, example-gradle]
     if: always()
     permissions:
       contents: read
