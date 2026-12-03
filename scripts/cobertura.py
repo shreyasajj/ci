@@ -63,8 +63,13 @@ class _FileAccumulator:
                 entry[1], entry[2] = covered, total_
         methods = cls.find("methods")
         for method in methods if methods is not None else ():
+            method_lines = list(method.iter("line"))
+            if not method_lines:
+                # ReportGenerator gives a JaCoCo method whose first line belongs to another
+                # method (a Kotlin lambda on the same line) an empty <lines />; it is not code.
+                continue
             key = (method.get("name", ""), method.get("signature", ""))
-            hit = any(_hits(line) > 0 for line in method.iter("line"))
+            hit = any(_hits(line) > 0 for line in method_lines)
             self.functions[key] = self.functions.get(key, False) or hit
 
     def result(self, path: str) -> FileCoverage:

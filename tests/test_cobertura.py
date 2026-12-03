@@ -103,3 +103,10 @@ def test_class_without_filename_is_ignored(tmp_path):
         "</classes></package></packages></coverage>"
     )
     assert list(parse_cobertura(xml)) == ["b.py"]
+
+
+def test_methods_without_lines_are_not_functions():
+    # ReportGenerator 5 output for a Kotlin JaCoCo report: `initials` and its lambda start on the
+    # same line, so the lambda gets the line and `initials` an empty <lines />.
+    files = parse_cobertura(FIXTURES / "reportgenerator_kotlin.xml")
+    assert as_tuple(files["/w/ws/examples/gradle/src/main/kotlin/example/Text.kt"]) == (2, 2, 2, 2, 2, 2)
