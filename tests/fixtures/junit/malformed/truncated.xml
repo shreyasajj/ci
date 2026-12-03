@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="SampleTest" tests="3" skipped="1" failures="1" errors="0" timestamp="2026-12-03T02:10:27.414Z" hostname="6029d7b8b40c" time="0.021">
+  <properties/>
+  <testcase name="ok()" classname="SampleTest" time="0.014"/>
+  <testcase name="bad()" classname="SampleTest" time="0.005">
+    <failure message="org.opentest4j.Asserti

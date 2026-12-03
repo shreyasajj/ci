@@ -1,0 +1,209 @@
+import json
+from pathlib import Path
+
+import pytest
+from junit import JunitError, LevelResult, Row, TestCase, load_level, parse_junit
+
+FIXTURES = Path(__file__).parent / "fixtures" / "junit"
+
+# TestCase is a data class, not a test class.
+TestCase.__test__ = False
+
+TOOLS = {
+    "pytest": "pytest/junit.xml",
+    "vitest": "vitest/junit.xml",
+    "jest": "jest/junit.xml",
+    "gradle": "gradle/TEST-SampleTest.xml",
+    "ctest": "ctest/junit.xml",
+}
+
+
+def counts(cases):
+    return {o: sum(1 for c in cases if c.outcome == o) for o in ("passed", "failed", "skipped")}
+
+
+@pytest.mark.parametrize("tool", sorted(TOOLS))
+def test_parse_tool_counts(tool):
+    cases = parse_junit(FIXTURES / TOOLS[tool])
+    assert counts(cases) == {"passed": 1, "failed": 1, "skipped": 1}
+    failed = next(c for c in cases if c.outcome == "failed")
+    if tool == "ctest":
+        # ctest keeps the program output in <system-out>; it is appended to the message.
+        assert failed.message.startswith("Failed")
+        assert "a|b" in failed.message
+        assert "second line" in failed.message
+    else:
+        assert "a|b" in failed.message
+        assert "second line" in failed.message
+
+
+def test_failure_message_keeps_newline_in_attribute():
+    cases = parse_junit(FIXTURES / TOOLS["pytest"])
+    failed = next(c for c in cases if c.outcome == "failed")
+    assert "\n" in failed.message
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_row_key_prefers_file_then_classname_then_suite(tmp_path):
+    xml = """<testsuites><testsuite name="Suite">
+      <testcase file="a.py" classname="C" name="t1"/>
+      <testcase classname="C" name="t2"/>
+      <testcase name="t3"/>
+    </testsuite></testsuites>"""
+    cases = parse_junit(write(tmp_path / "r.xml", xml))
+    assert [c.row for c in cases] == ["a.py", "C", "Suite"]
+
+
+def test_error_counts_as_failed_and_text_is_the_message(tmp_path):
+    xml = (
+        """<testsuite name="S"><testcase classname="C" name="t"><error>boom</error></testcase></testsuite>"""
+    )
+    (case,) = parse_junit(write(tmp_path / "r.xml", xml))
+    assert (case.outcome, case.message) == ("failed", "boom")
+
+
+def test_qt_init_and_cleanup_not_counted_when_passing(tmp_path):
+    xml = """<testsuite name="tst_x">
+      <testcase classname="tst_x" name="initTestCase"/>
+      <testcase classname="tst_x" name="works"/>
+      <testcase classname="tst_x" name="cleanupTestCase"/>
+    </testsuite>"""
+    cases = parse_junit(write(tmp_path / "r.xml", xml))
+    assert [c.name for c in cases] == ["works"]
+
+
+def test_qt_init_counts_when_failing_or_skipped(tmp_path):
+    xml = """<testsuite name="tst_x">
+      <testcase classname="tst_x" name="initTestCase"><failure message="no display"/></testcase>
+      <testcase classname="tst_x" name="cleanupTestCase"><skipped/></testcase>
+    </testsuite>"""
+    cases = parse_junit(write(tmp_path / "r.xml", xml))
+    assert [(c.name, c.outcome) for c in cases] == [
+        ("initTestCase", "failed"),
+        ("cleanupTestCase", "skipped"),
+    ]
+
+
+def test_malformed_xml_raises():
+    with pytest.raises(JunitError):
+        parse_junit(FIXTURES / "malformed" / "truncated.xml")
+
+
+def artifact(root: Path, name: str, level: str, outcome: str, expected=(), files=None) -> Path:
+    d = root / name
+    d.mkdir(parents=True)
+    meta = {"level": level, "id": name, "outcome": outcome, "expected": list(expected)}
+    (d / "outcome.json").write_text(json.dumps(meta), encoding="utf-8")
+    for rel, text in (files or {}).items():
+        write(d / rel, text)
+    return d
+
+
+def fixture_text(key: str) -> str:
+    return (FIXTURES / TOOLS[key]).read_text(encoding="utf-8")
+
+
+def test_load_level_counts_and_failed_lists(tmp_path):
+    d = artifact(tmp_path, "unit", "unit", "failure", files={"deep/er/junit.xml": fixture_text("pytest")})
+    result = load_level("unit", [d])
+    assert isinstance(result, LevelResult)
+    assert result.rows == [Row("test_sample", 1, 1, 1, pytest.approx(0.024))]
+    assert (result.passed_total, result.failed_total, result.skipped_total) == (1, 1, 1)
+    assert [c.name for c in result.failed] == ["test_bad"]
+    assert [c.name for c in result.skipped] == ["test_skipped"]
+    assert result.ok is False
+
+
+def test_load_level_ok_when_all_pass(tmp_path):
+    xml = '<testsuite name="S"><testcase classname="C" name="t" time="0.5"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml})
+    result = load_level("unit", [d])
+    assert result.ok is True
+    assert result.rows[0].time == 0.5
+
+
+def test_malformed_file_is_a_crashed_row(tmp_path):
+    truncated = (FIXTURES / "malformed" / "truncated.xml").read_text(encoding="utf-8")
+    d = artifact(tmp_path, "unit", "unit", "failure", files={"truncated.xml": truncated})
+    result = load_level("unit", [d])
+    (row,) = result.rows
+    assert row.key == "truncated"
+    assert row.note.startswith("crashed (")
+    assert row.failed == 1
+    assert result.failed_total == 1
+    assert result.ok is False
+
+
+def test_failed_command_without_results_is_a_row(tmp_path):
+    d = artifact(tmp_path, "lint-job", "unit", "failure")
+    result = load_level("unit", [d])
+    (row,) = result.rows
+    assert row.key == "lint-job"
+    assert row.note == "no results: the command failed before writing any"
+    assert result.ok is False
+
+
+def test_expected_program_missing(tmp_path):
+    xml = '<testsuite name="a"><testcase classname="a" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "success", expected=["a", "b"], files={"r.xml": xml})
+    result = load_level("unit", [d])
+    by_key = {r.key: r for r in result.rows}
+    assert by_key["a"].note == ""
+    assert by_key["b"].note == "no results"
+    assert by_key["b"].time is None
+    assert result.ok is False
+
+
+def test_rows_summed_across_artifacts(tmp_path):
+    one = '<testsuite name="s"><testcase classname="k" name="a" time="1"/></testsuite>'
+    two = (
+        '<testsuite name="s"><testcase classname="k" name="b" time="2"/>'
+        '<testcase classname="k" name="c"><skipped/></testcase></testsuite>'
+    )
+    d1 = artifact(tmp_path, "one", "unit", "success", files={"r.xml": one})
+    d2 = artifact(tmp_path, "two", "unit", "success", files={"r.xml": two})
+    result = load_level("unit", [d1, d2])
+    (row,) = result.rows
+    assert (row.key, row.passed, row.failed, row.skipped, row.time) == ("k", 2, 0, 1, 3.0)
+    assert result.ok is True
+
+
+def test_failing_command_with_clean_xml_is_not_green(tmp_path):
+    xml = '<testsuite name="S"><testcase classname="C" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "failure", files={"r.xml": xml})
+    result = load_level("unit", [d])
+    notes = [r.note for r in result.rows]
+    assert "command failed but no failing test was reported" in notes
+    assert result.ok is False
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "skipped", "", "weird"])
+def test_any_outcome_but_success_is_a_failed_command(tmp_path, outcome):
+    xml = '<testsuite name="S"><testcase classname="C" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", outcome, files={"r.xml": xml})
+    assert load_level("unit", [d]).ok is False
+    d2 = artifact(tmp_path, "empty", "unit", outcome)
+    result = load_level("unit", [d2])
+    assert result.rows[0].note == "no results: the command failed before writing any"
+    assert result.ok is False
+
+
+def test_missing_outcome_json_is_a_row_not_an_exception(tmp_path):
+    d = tmp_path / "unit"
+    write(d / "r.xml", '<testsuite name="S"><testcase classname="C" name="t"/></testsuite>')
+    result = load_level("unit", [d])
+    assert any(r.note.startswith("no outcome.json") for r in result.rows)
+    assert result.ok is False
+
+
+def test_unreadable_outcome_json_is_a_row(tmp_path):
+    d = tmp_path / "unit"
+    write(d / "outcome.json", "{not json")
+    result = load_level("unit", [d])
+    assert result.rows[0].note.startswith("no outcome.json")
+    assert result.ok is False
