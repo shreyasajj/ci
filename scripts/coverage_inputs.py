@@ -2,12 +2,12 @@
 
 ReportGenerator skips a file it cannot read and still succeeds, so a broken file would make a
 level's coverage look better than it is. Every file under <dir>/*/* (what the merges read) must
-be a coverage format test-level collects: XML with a known root, Istanbul JSON or LCOV. A bad
-file marks its level and combined as failed; the keys go to the `failed` step output.
+be a format ReportGenerator reads: XML with a known root or LCOV. ReportGenerator has no JSON
+parser, so JSON coverage (Istanbul's coverage-final.json) is unusable. A bad file marks its level
+and combined as failed; the keys go to the `failed` step output.
 """
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -20,6 +20,12 @@ from pathlib import Path
 XML_ROOTS = frozenset({"coverage", "report", "CoverageSession", "Root", "CoverageDSPriv", "results"})
 ARTIFACT = re.compile(r"ci-coverage-(unit|component|integration)-.+")
 LEVELS = ("unit", "component", "integration")
+NO_JSON = "ReportGenerator cannot read JSON coverage; use an lcov or cobertura reporter"
+
+
+def escape(text: str) -> str:
+    """Escape text for a workflow command such as ::error::."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def _xml(path: Path) -> str | None:
@@ -31,26 +37,16 @@ def _xml(path: Path) -> str | None:
     return None if tag in XML_ROOTS else f"unknown coverage format <{tag}>"
 
 
-def _json(text: str) -> str | None:
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return "not valid JSON"
-    if isinstance(data, dict) and all(isinstance(v, dict) and "statementMap" in v for v in data.values()):
-        return None
-    return "not Istanbul coverage JSON"
-
-
 def check_file(path: Path) -> str | None:
     """Why path is not a usable coverage file, or None when it is."""
     if path.suffix == ".xml":
         return _xml(path)
+    if path.suffix == ".json":
+        return NO_JSON
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as err:
         return f"unreadable ({err})"
-    if path.suffix == ".json":
-        return _json(text)
     if any(line.startswith("SF:") for line in text.splitlines()):
         return None
     return "no SF: record"
@@ -81,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     failed, errors = check_dir(args.dir)
     for error in errors:
-        print(f"::error::{' '.join(error.split())}", file=sys.stderr)
+        print(f"::error::{escape(error)}", file=sys.stderr)
     line = f"failed={','.join(failed)}\n"
     if args.output:
         with open(args.output, "a", encoding="utf-8") as handle:

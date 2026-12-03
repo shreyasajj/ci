@@ -389,3 +389,13 @@ def test_failed_command_stays_red_and_keeps_its_note_when_expected_is_invalid(tm
     (row,) = [r for r in result.rows if r.key == "unit"]
     assert row.note == (COMMAND_FAILED if with_xml else NO_RESULTS_FAILED)
     assert not result.ok
+
+
+def test_expected_names_use_forward_slashes(tmp_path):
+    xml = '<testsuites><testcase file="C:\\w\\p\\t.js" name="t"/></testsuites>'
+    d = with_cwd(artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml}), "C:\\w")
+    meta = json.loads((d / "outcome.json").read_text())
+    meta["expected"] = ["p\\t.js"]
+    (d / "outcome.json").write_text(json.dumps(meta))
+    result = load_level("unit", [d])
+    assert [(r.key, r.note) for r in result.rows] == [("p/t.js", "")]

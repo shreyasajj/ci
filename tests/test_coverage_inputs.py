@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from coverage_inputs import check_dir, check_file, main
+from coverage_inputs import check_dir, check_file, escape, main
 
 COBERTURA = Path(__file__).parent / "fixtures" / "cobertura"
 
@@ -16,6 +16,7 @@ def write(path: Path, text: str) -> Path:
 
 
 ISTANBUL = json.dumps({"/w/src/a.js": {"path": "/w/src/a.js", "statementMap": {}, "s": {}}})
+NO_JSON = "ReportGenerator cannot read JSON coverage; use an lcov or cobertura reporter"
 
 
 @pytest.mark.parametrize(
@@ -25,8 +26,6 @@ ISTANBUL = json.dumps({"/w/src/a.js": {"path": "/w/src/a.js", "statementMap": {}
         ("1-jacoco.xml", '<?xml version="1.0"?><report name="x"/>'),
         ("1-opencover.xml", "<CoverageSession/>"),
         ("1-ns.xml", '<coverage xmlns="urn:x"/>'),
-        ("1-coverage-final.json", ISTANBUL),
-        ("1-empty.json", "{}"),
         ("1-lcov.info", "TN:\nSF:/w/src/a.js\nDA:1,1\nend_of_record\n"),
         ("2-lcov", "SF:a.js\nend_of_record\n"),
     ],
@@ -47,10 +46,9 @@ def test_reportgenerator_fixtures_pass():
     [
         ("1-coverage.xml", "<coverage><packages>", "not well-formed XML"),
         ("1-junit.xml", "<testsuite/>", "unknown coverage format <testsuite>"),
-        ("1-coverage-final.json", "{not json", "not valid JSON"),
-        ("1-x.json", "[1]", "not Istanbul coverage JSON"),
-        ("1-x.json", '{"a": 1}', "not Istanbul coverage JSON"),
-        ("1-x.json", '{"a": {"path": "a"}}', "not Istanbul coverage JSON"),
+        ("1-coverage-final.json", ISTANBUL, NO_JSON),
+        ("1-empty.json", "{}", NO_JSON),
+        ("1-x.json", "{not json", NO_JSON),
         ("1-lcov.info", "TN:\nDA:1,1\n", "no SF: record"),
         ("1-lcov.info", "", "no SF: record"),
     ],
@@ -62,7 +60,7 @@ def test_bad_files_name_the_reason(tmp_path, name, text, reason):
 def test_unreadable_files_are_bad(tmp_path):
     (tmp_path / "1-lcov.info").write_bytes(b"\xff\xfe SF:")
     assert check_file(tmp_path / "1-lcov.info").startswith("unreadable")
-    assert check_file(tmp_path / "missing.json").startswith("unreadable")
+    assert check_file(tmp_path / "missing.info").startswith("unreadable")
     assert check_file(tmp_path / "missing.xml").startswith("not well-formed XML")
 
 
@@ -116,3 +114,14 @@ def test_runs_as_script(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         runpy.run_path(str(script), run_name="__main__")
     assert exc.value.code == 0
+
+
+def test_error_annotations_are_escaped(tmp_path, capsys):
+    write(tmp_path / "in" / "ci-coverage-unit-a" / "1-100%.json", "{}")
+    assert main(["--dir", str(tmp_path / "in"), "--output", str(tmp_path / "o")]) == 0
+    err = capsys.readouterr().err
+    assert "::error::coverage file ci-coverage-unit-a/1-100%25.json is not usable" in err
+
+
+def test_escape():
+    assert escape("a%b\rc\nd") == "a%25b%0Dc%0Ad"

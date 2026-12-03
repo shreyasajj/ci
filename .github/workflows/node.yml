@@ -32,7 +32,7 @@ on:
       unit:
         description: >-
           Shell command that runs the unit tests. It writes JUnit XML into $CI_RESULTS_DIR and
-          coverage (Cobertura, LCOV or Istanbul JSON) into $CI_COVERAGE_DIR. Empty means no unit
+          coverage (Cobertura or LCOV, not JSON) into $CI_COVERAGE_DIR. Empty means no unit
           tests.
         type: string
         default: ""

@@ -201,8 +201,9 @@ def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -
         invalid_expected = not (isinstance(names, list) and all(isinstance(n, str) for n in names))
         if not invalid_expected:
             for name in names:
-                if prefix + name not in expected:
-                    expected.append(prefix + name)
+                label = prefix + name.replace("\\", "/")
+                if label not in expected:
+                    expected.append(label)
         files = sorted(directory.rglob("*.xml"))
         if not files and not command_ok and not missing:
             row_for(key).note = row_for(key).note or NO_RESULTS_FAILED

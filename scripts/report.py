@@ -24,7 +24,7 @@ ABSENT = "⏭️ not in this repository"
 DASH = "–"
 NO_DATA = "no coverage data"
 UNREADABLE = "unreadable coverage data"
-MERGE_FAILED = "⚠️ coverage merge failed"
+MERGE_FAILED = "⚠️ coverage merge failed or input unusable"
 ARTIFACT = re.compile(r"ci-tests-(unit|component|integration)-.+")
 OK_NEEDS = ("success", "skipped")
 

@@ -18,14 +18,15 @@ inputs:
   coverage:
     description: >-
       Newline list of globs of coverage files to keep; environment variables are expanded.
-      The default collects only formats ReportGenerator reads. Dotfiles such as .coverage are
-      not collected, so convert them to XML first. Write only coverage files to CI_COVERAGE_DIR.
+      Use a format ReportGenerator reads: LCOV or XML such as Cobertura, JaCoCo, Kover,
+      OpenCover or Clover. JSON coverage (Istanbul's coverage-final.json) is not read; use an
+      lcov or cobertura reporter. Dotfiles such as .coverage are not collected, so convert them
+      to XML first. Write only coverage files to CI_COVERAGE_DIR: any other file the globs
+      collect fails the report.
     default: |
       $CI_COVERAGE_DIR/**/*.xml
       $CI_COVERAGE_DIR/**/*.info
       $CI_COVERAGE_DIR/**/lcov*
-      $CI_COVERAGE_DIR/**/coverage-final.json
-      $CI_COVERAGE_DIR/**/*.json
   working-directory:
     description: Directory the command runs in and the globs are relative to.
     default: "."
