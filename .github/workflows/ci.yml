@@ -43,8 +43,27 @@ jobs:
       integration: tests/integration
       dependency-review: false
 
+  example-node:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/node.yml
+    with:
+      name: example-node
+      working-directory: examples/node
+      env: |
+        EXAMPLE_ENV_CHECK=set by node-setup
+      unit: >-
+        npx vitest run tests/unit --coverage --coverage.include='src/**'
+        --coverage.reporter=cobertura --coverage.reportsDirectory="$CI_COVERAGE_DIR"
+        --reporter=default --reporter=junit --outputFile.junit="$CI_RESULTS_DIR/junit.xml"
+      component: >-
+        npx vitest run tests/component --coverage --coverage.include='src/**'
+        --coverage.reporter=cobertura --coverage.reportsDirectory="$CI_COVERAGE_DIR"
+        --reporter=default --reporter=junit --outputFile.junit="$CI_RESULTS_DIR/junit.xml"
+      dependency-review: false
+
   report:
-    needs: [self, example-python]
+    needs: [self, example-python, example-node]
     if: always()
     permissions:
       contents: read

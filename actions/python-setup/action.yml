@@ -30,22 +30,11 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Set environment
-      if: inputs.env != ''
-      shell: bash
-      env:
-        VARIABLES: ${{ inputs.env }}
-      run: python3 "$GITHUB_ACTION_PATH/../../scripts/env_lines.py" --lines "$VARIABLES"
-
-    - name: Install apt packages
-      if: inputs.apt-packages != ''
-      shell: bash
-      env:
-        PACKAGES: ${{ inputs.apt-packages }}
-      run: |
-        read -ra packages -d '' <<< "$PACKAGES" || true
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+    - name: Set up the job environment
+      uses: $/actions/job-env
+      with:
+        env: ${{ inputs.env }}
+        apt-packages: ${{ inputs.apt-packages }}
 
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
