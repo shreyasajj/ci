@@ -19,8 +19,8 @@ from pathlib import Path
 
 RULESET = Path(__file__).resolve().parent.parent / "templates" / "ruleset.json"
 APPS = ("actions", "dependabot")
-# secret name -> (environment variable, whether the variable names a file holding the value)
-SECRETS = {
+# Actions/Dependabot variable name -> (environment variable, whether it names a file holding the value)
+APP_SETTINGS = {
     "CI_APP_ID": ("CI_APP_ID", False),
     "CI_APP_PRIVATE_KEY": ("CI_APP_PRIVATE_KEY_FILE", True),
 }
@@ -108,16 +108,16 @@ def _ruleset_command(repo: str, default_branch: str | None) -> list[str]:
     return ["gh", "api", *target, "--input", str(RULESET)]
 
 
-def _secret_commands(repo: str, env: Mapping[str, str]) -> list[list[str]]:
+def _app_setting_commands(repo: str, env: Mapping[str, str]) -> list[list[str]]:
     cmds = []
-    for secret, (var, is_file) in SECRETS.items():
+    for name, (var, is_file) in APP_SETTINGS.items():
         value = env.get(var, "")
         if not value:
-            print(f"warning: {var} is not set; skipping the {secret} secret", file=sys.stderr)
+            print(f"warning: {var} is not set; skipping the {name} secret", file=sys.stderr)
             continue
         if is_file and not Path(value).is_file():
             raise ValueError(f"{var} names {value}, which is not a file")
-        cmds += [["gh", "secret", "set", secret, "--app", app, "--repo", repo] for app in APPS]
+        cmds += [["gh", "secret", "set", name, "--app", app, "--repo", repo] for app in APPS]
     return cmds
 
 
@@ -135,24 +135,24 @@ def plan(
         for feature in ("secret_scanning", "secret_scanning_push_protection"):
             settings += ["-f", f"security_and_analysis[{feature}][status]=enabled"]
     if private:
-        return [settings, *_secret_commands(repo, env)]
+        return [settings, *_app_setting_commands(repo, env)]
     ruleset = _ruleset_command(repo, default_branch)
     default_setup = ["gh", "api", "-X", "PATCH", f"repos/{repo}/{DEFAULT_SETUP}", "-f", "state=configured"]
-    return [settings, ruleset, *_secret_commands(repo, env), default_setup]
+    return [settings, ruleset, *_app_setting_commands(repo, env), default_setup]
 
 
 def stdin_for(cmd: list[str], env: Mapping[str, str]) -> str | None:
     """Return the secret value a `gh secret set` command reads on stdin, else None."""
     if cmd[:3] != ["gh", "secret", "set"]:
         return None
-    var, is_file = SECRETS[cmd[3]]
+    var, is_file = APP_SETTINGS[cmd[3]]
     return Path(env[var]).read_text() if is_file else env[var]
 
 
 def _describe(cmd: list[str]) -> str:
     text = shlex.join(cmd)
     if cmd[:3] == ["gh", "secret", "set"]:
-        text += f"  (value from {SECRETS[cmd[3]][0]} on stdin)"
+        text += f"  (value from {APP_SETTINGS[cmd[3]][0]} on stdin)"
     return text
 
 

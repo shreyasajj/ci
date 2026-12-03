@@ -56,7 +56,9 @@ on:
           ruff check: ruff check --output-format=github .
           ruff format: ruff format --check .
       ha-validate:
-        description: Validate a Home Assistant integration with hassfest and HACS.
+        description: >-
+          Validate a Home Assistant integration with hassfest and HACS. Both check the repository
+          root, whatever working-directory is.
         type: boolean
         default: false
       dependency-review:
@@ -218,6 +220,20 @@ jobs:
             ${{ steps.setup.outputs.cov-args }} --cov-branch
             --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
             ${{ inputs.integration }}
+
+  ha-validate:
+    if: inputs.ha-validate
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the integration
+        uses: $/actions/ha-validate
 
   dependency-review:
     if: github.event_name == 'pull_request' && inputs.dependency-review
