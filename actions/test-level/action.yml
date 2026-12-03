@@ -20,6 +20,8 @@ inputs:
       Newline list of globs of coverage files to keep; environment variables are expanded.
       The default collects only formats ReportGenerator reads. Dotfiles such as .coverage are
       not collected, so convert them to XML first. Write only coverage files to CI_COVERAGE_DIR.
+      JaCoCo and Kover XML reports get their source paths resolved under their Gradle module
+      (scripts/jacoco_paths.py).
     default: |
       $CI_COVERAGE_DIR/**/*.xml
       $CI_COVERAGE_DIR/**/*.info
@@ -72,6 +74,10 @@ runs:
         import json
         import os
         import shutil
+        import sys
+
+        sys.path.insert(0, os.path.join(os.environ["GITHUB_ACTION_PATH"], "..", "..", "scripts"))
+        from jacoco_paths import rewrite
 
         out = os.environ["OUT"]
         try:
@@ -96,6 +102,9 @@ runs:
                 seen.add(real)
                 name = f"{len(seen)}-{os.path.basename(path)}"
                 shutil.copyfile(path, os.path.join(out, target, name))
+                if target == "coverage":
+                    # JaCoCo and Kover name files by package only; point them at the sources.
+                    rewrite(path, os.path.join(out, target, name), os.environ["GITHUB_WORKSPACE"])
 
         if chdir_ok:
             keep(os.environ["INPUT_RESULTS"], "tests")
