@@ -81,4 +81,7 @@ runs:
         status=$?
         set -e
         cat "$RUNNER_TEMP/ci-report.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "::group::Report Markdown"
+        cat "$RUNNER_TEMP/ci-report.md"
+        echo "::endgroup::"
         exit "$status"
