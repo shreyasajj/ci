@@ -159,11 +159,17 @@ def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
             row_for(directory.name).note = NO_OUTCOME
         command_ok = meta.get("outcome") == "success"
         failed_before = len(result.failed)
-        for name in meta.get("expected") or []:
-            if name not in expected:
-                expected.append(name)
-        files = sorted(directory.rglob("*.xml"))
         key = str(meta.get("id") or directory.name)
+        names = meta.get("expected")
+        if names is None:
+            names = []
+        if isinstance(names, list) and all(isinstance(n, str) for n in names):
+            for name in names:
+                if name not in expected:
+                    expected.append(name)
+        else:
+            row_for(key).note = row_for(key).note or "invalid expected list"
+        files = sorted(directory.rglob("*.xml"))
         if not files and not command_ok and not missing:
             row_for(key).note = row_for(key).note or NO_RESULTS_FAILED
         for file in files:

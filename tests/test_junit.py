@@ -207,3 +207,30 @@ def test_unreadable_outcome_json_is_a_row(tmp_path):
     result = load_level("unit", [d])
     assert result.rows[0].note.startswith("no outcome.json")
     assert result.ok is False
+
+
+@pytest.mark.parametrize("bad", ["a", 5, {"a": 1}, ["a", 3], [None]])
+def test_invalid_expected_is_ignored_and_noted(tmp_path, bad):
+    xml = '<testsuite name="s"><testcase classname="k" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml})
+    meta = json.loads((d / "outcome.json").read_text())
+    meta["expected"] = bad
+    (d / "outcome.json").write_text(json.dumps(meta))
+    result = load_level("unit", [d])
+    assert [r.key for r in result.rows] == ["unit", "k"]
+    assert result.rows[0].note == "invalid expected list"
+    assert not any(r.key in ("a", "3", "5") for r in result.rows)
+
+
+def test_expected_name_already_seen_is_not_duplicated(tmp_path):
+    xml = '<testsuite name="a"><testcase classname="a" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "success", expected=["a", "a"], files={"r.xml": xml})
+    result = load_level("unit", [d])
+    assert [r.key for r in result.rows] == ["a"]
+    assert result.rows[0].note == ""
+
+
+def test_bad_time_attribute_is_ignored(tmp_path):
+    xml = '<testsuite name="s"><testcase classname="k" name="t" time="soon"/></testsuite>'
+    (case,) = parse_junit(write(tmp_path / "r.xml", xml))
+    assert case.time is None
