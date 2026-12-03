@@ -86,3 +86,28 @@ jobs:
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
+
+  # Release: every push to the default branch that passes CI. This repository has no build job,
+  # so the release has no assets.
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+    uses: ./.github/workflows/next-version.yml
+    with:
+      initial-version: "1.0.0"
+
+  publish:
+    needs: version
+    if: >-
+      github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+      && needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}
+      move-major-tag: true
