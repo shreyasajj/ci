@@ -175,8 +175,8 @@ Every test level, whether run by a shared workflow or by a project's own job, en
 - `ci-tests-<level>`: JUnit XML files (plus an optional list of the test programs that were
   expected to leave results, so crashed ones show up, as in Flimmer's `tests.json`);
 - `ci-coverage-<level>`: the coverage report in the tool's native format: Cobertura XML
-  (coverage.py `coverage xml`, gcovr), LCOV or Istanbul JSON (Vitest, c8, Jest), or JaCoCo XML
-  (Gradle).
+  (coverage.py `coverage xml`, gcovr, Vitest, c8, Jest), LCOV (Vitest, c8, Jest), or JaCoCo XML
+  (Gradle). Istanbul JSON is not used: ReportGenerator has no JSON parser.
 
 `<level>` is `unit`, `component` or `integration`. The `report` action, run once in a final job
 that `needs` all level jobs, downloads every `ci-*` artifact present. That is the whole interface,

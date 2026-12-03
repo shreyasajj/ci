@@ -360,7 +360,7 @@ def test_merge_failed_coverage_fails_closed():
         coverage={"unit": cov(), "combined": cov()},
         merge_failed=["unit", "integration", "combined"],
     )
-    assert md.count("⚠️ coverage merge failed") == 3
+    assert md.count("⚠️ coverage merge failed or input unusable") == 3
     assert "**100.0%**" not in md
     assert reasons == [
         "coverage merge failed for unit",
@@ -372,7 +372,10 @@ def test_merge_failed_coverage_fails_closed():
 def test_merge_failed_for_absent_level_reported():
     md, reasons = run(merge_failed=["component"])
     assert reasons == ["coverage merge failed for component"]
-    assert "| component | ⏭️ not in this repository | – | – | – | ⚠️ coverage merge failed |" in md
+    assert (
+        "| component | ⏭️ not in this repository | – | – | – | ⚠️ coverage merge failed or input unusable |"
+        in md
+    )
 
 
 def test_merge_failed_wins_over_unreadable():
@@ -384,7 +387,7 @@ def test_cli_coverage_failed(tmp_path, capsys):
     args = ["--title", "T", "--results", str(tmp_path), "--coverage", str(tmp_path)]
     assert main([*args, "--coverage-failed", " unit, ,combined "]) == 1
     captured = capsys.readouterr()
-    assert "⚠️ coverage merge failed" in captured.out
+    assert "⚠️ coverage merge failed or input unusable" in captured.out
     assert "::error::coverage merge failed for unit" in captured.err
     assert "::error::coverage merge failed for combined" in captured.err
     assert main([*args, "--coverage-failed", ""]) == 0
@@ -405,3 +408,25 @@ def test_cli_rejects_unknown_coverage_failed(tmp_path):
             ]
         )
     assert exc.value.code == 2
+
+
+def test_cli_test_rows_are_relative_and_carry_their_id(tmp_path, capsys):
+    res = tmp_path / "res"
+    for name in ("a", "b"):
+        target = res / f"ci-tests-unit-{name}"
+        target.mkdir(parents=True)
+        (target / "junit.xml").write_text(
+            f'<testsuites><testcase file="/ws/{name}/tests/x.test.js" name="t">'
+            '<failure message="boom"/></testcase></testsuites>'
+        )
+        meta = {"id": name, "outcome": "failure"}
+        if name == "a":
+            meta["working-directory"] = "/ws/a"
+        (target / "outcome.json").write_text(json.dumps(meta))
+    args = ["--title", "T", "--results", str(res), "--coverage", str(tmp_path / "cov"), "--root", "/ws"]
+    assert main(args) == 1
+    out = capsys.readouterr().out
+    assert "| a: tests/x.test.js | 0 | 1 |" in out
+    assert "| b: b/tests/x.test.js | 0 | 1 |" in out
+    assert "- **a: tests/x.test.js** `t`: boom" in out
+    assert "/ws/" not in out

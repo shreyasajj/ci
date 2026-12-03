@@ -18,21 +18,23 @@ inputs:
   coverage:
     description: >-
       Newline list of globs of coverage files to keep; environment variables are expanded.
-      The default collects only formats ReportGenerator reads. Dotfiles such as .coverage are
-      not collected, so convert them to XML first. Write only coverage files to CI_COVERAGE_DIR.
-      JaCoCo and Kover XML reports get their source paths resolved under their Gradle module
-      (scripts/jacoco_paths.py).
+      Use a format ReportGenerator reads: LCOV or XML such as Cobertura, JaCoCo, Kover,
+      OpenCover or Clover. JSON coverage (Istanbul's coverage-final.json) is not read; use an
+      lcov or cobertura reporter. Dotfiles such as .coverage are not collected, so convert them
+      to XML first. Write only coverage files to CI_COVERAGE_DIR: any other file the globs
+      collect fails the report. JaCoCo and Kover XML reports get their source paths resolved
+      under their Gradle module (scripts/jacoco_paths.py).
     default: |
       $CI_COVERAGE_DIR/**/*.xml
       $CI_COVERAGE_DIR/**/*.info
       $CI_COVERAGE_DIR/**/lcov*
-      $CI_COVERAGE_DIR/**/coverage-final.json
-      $CI_COVERAGE_DIR/**/*.json
   working-directory:
     description: Directory the command runs in and the globs are relative to.
     default: "."
   expected:
-    description: Newline list of test names that must appear in the results.
+    description: >-
+      Newline list of test names that must appear in the results, as the report names them:
+      absolute file paths are relative to working-directory.
     default: ""
 runs:
   using: composite
@@ -116,6 +118,9 @@ runs:
             "outcome": "success" if chdir_ok and os.environ["STATUS"] == "0" else "failure",
             "expected": expected,
         }
+        if chdir_ok:
+            # The report strips it from absolute test names such as node --test's file paths.
+            outcome["working-directory"] = os.getcwd()
         with open(os.path.join(out, "tests", "outcome.json"), "w", encoding="utf-8") as handle:
             json.dump(outcome, handle)
         PY

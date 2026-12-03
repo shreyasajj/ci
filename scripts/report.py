@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from cobertura import CoberturaError, FileCoverage, parse_cobertura, total
-from junit import LevelResult, Row, TestCase, load_level
+from junit import LevelResult, Row, TestCase, load_level, relative
 from markdown import cap_lines, cell
 
 LEVELS = ("unit", "component", "integration")
@@ -24,7 +24,7 @@ ABSENT = "⏭️ not in this repository"
 DASH = "–"
 NO_DATA = "no coverage data"
 UNREADABLE = "unreadable coverage data"
-MERGE_FAILED = "⚠️ coverage merge failed"
+MERGE_FAILED = "⚠️ coverage merge failed or input unusable"
 ARTIFACT = re.compile(r"ci-tests-(unit|component|integration)-.+")
 OK_NEEDS = ("success", "skipped")
 
@@ -272,10 +272,7 @@ def render(
 
 def normalise_path(path: str, root: str) -> str:
     """Make path relative to root when it lies under it; use forward slashes."""
-    slashed = path.replace("\\", "/")
-    for base in {root.replace("\\", "/").rstrip("/"), os.path.realpath(root).replace("\\", "/").rstrip("/")}:
-        if slashed.startswith(base + "/"):
-            return slashed[len(base) + 1 :]
+    slashed = relative(path, [root, os.path.realpath(root)])
     while slashed.startswith("./"):
         slashed = slashed[2:]
     return slashed
@@ -291,14 +288,14 @@ def normalise(files: Coverage, root: str) -> Coverage:
     return merged
 
 
-def _load_tests(results: Path) -> dict[str, LevelResult | None]:
+def _load_tests(results: Path, root: str) -> dict[str, LevelResult | None]:
     grouped: dict[str, list[Path]] = {level: [] for level in LEVELS}
     if results.is_dir():
         for sub in sorted(results.iterdir()):
             match = ARTIFACT.fullmatch(sub.name)
             if match and sub.is_dir():
                 grouped[match.group(1)].append(sub)
-    return {level: load_level(level, dirs) if dirs else None for level, dirs in grouped.items()}
+    return {level: load_level(level, dirs, root) if dirs else None for level, dirs in grouped.items()}
 
 
 def _load_coverage(directory: Path, root: str) -> tuple[dict[str, Coverage | None], list[str]]:
@@ -345,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     coverage, unreadable = _load_coverage(args.coverage, args.root)
     markdown, reasons = render(
-        args.title, _load_tests(args.results), coverage, gates, needs, unreadable, merge_failed
+        args.title, _load_tests(args.results, args.root), coverage, gates, needs, unreadable, merge_failed
     )
     sys.stdout.write(markdown)
     for reason in reasons:

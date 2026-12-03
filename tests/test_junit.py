@@ -11,6 +11,7 @@ from junit import (
     TestCase,
     load_level,
     parse_junit,
+    relative,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junit"
@@ -168,18 +169,149 @@ def test_expected_program_missing(tmp_path):
     assert result.ok is False
 
 
-def test_rows_summed_across_artifacts(tmp_path):
+def test_rows_summed_across_files_of_one_artifact(tmp_path):
     one = '<testsuite name="s"><testcase classname="k" name="a" time="1"/></testsuite>'
     two = (
         '<testsuite name="s"><testcase classname="k" name="b" time="2"/>'
         '<testcase classname="k" name="c"><skipped/></testcase></testsuite>'
     )
-    d1 = artifact(tmp_path, "one", "unit", "success", files={"r.xml": one})
-    d2 = artifact(tmp_path, "two", "unit", "success", files={"r.xml": two})
-    result = load_level("unit", [d1, d2])
+    d = artifact(tmp_path, "one", "unit", "success", files={"r1.xml": one, "r2.xml": two})
+    result = load_level("unit", [d])
     (row,) = result.rows
     assert (row.key, row.passed, row.failed, row.skipped, row.time) == ("k", 2, 0, 1, 3.0)
     assert result.ok is True
+
+
+def test_rows_of_different_artifacts_never_merge_and_carry_the_id(tmp_path):
+    one = '<testsuite name="s"><testcase file="tests/a.test.js" name="a" time="1"/></testsuite>'
+    two = (
+        '<testsuite name="s"><testcase file="tests/a.test.js" name="b" time="2"/>'
+        '<testcase file="tests/a.test.js" name="c"><skipped>later</skipped></testcase>'
+        '<testcase file="tests/a.test.js" name="d"><failure message="no"/></testcase></testsuite>'
+    )
+    d1 = artifact(tmp_path, "one", "unit", "success", files={"r.xml": one})
+    d2 = artifact(tmp_path, "two", "unit", "failure", files={"r.xml": two})
+    result = load_level("unit", [d1, d2])
+    assert [(r.key, r.passed, r.failed, r.skipped) for r in result.rows] == [
+        ("one: tests/a.test.js", 1, 0, 0),
+        ("two: tests/a.test.js", 1, 1, 1),
+    ]
+    assert [c.row for c in result.failed] == ["two: tests/a.test.js"]
+    assert [c.row for c in result.skipped] == ["two: tests/a.test.js"]
+
+
+def test_artifact_rows_of_several_artifacts_are_named_by_id(tmp_path):
+    truncated = (FIXTURES / "malformed" / "truncated.xml").read_text(encoding="utf-8")
+    d1 = artifact(tmp_path, "one", "unit", "failure", files={"bad.xml": truncated})
+    d2 = artifact(tmp_path, "two", "unit", "failure")
+    d3 = tmp_path / "ci-tests-unit-three"
+    d3.mkdir()
+    result = load_level("unit", [d1, d2, d3])
+    by_key = {r.key: r for r in result.rows}
+    assert by_key["one: bad"].note.startswith("crashed (")
+    assert [c.row for c in result.failed] == ["one: bad"]
+    assert by_key["two"].note == NO_RESULTS_FAILED
+    assert by_key["ci-tests-unit-three"].note.startswith("no outcome.json")
+
+
+def test_expected_names_are_checked_per_artifact(tmp_path):
+    xml = '<testsuite name="a"><testcase classname="a" name="t"/></testsuite>'
+    d1 = artifact(tmp_path, "one", "unit", "success", expected=["a", "a"])
+    d2 = artifact(tmp_path, "two", "unit", "success", expected=["a"], files={"r.xml": xml})
+    result = load_level("unit", [d1, d2])
+    by_key = {r.key: r for r in result.rows}
+    assert by_key["two: a"].note == ""
+    assert by_key["one: a"].note == "no results"
+    assert [r.key for r in result.rows].count("one: a") == 1
+    assert result.ok is False
+
+
+def node_case(path: str) -> str:
+    return f'<testsuites><testcase file="{path}" name="t"/></testsuites>'
+
+
+def with_cwd(d: Path, cwd) -> Path:
+    meta = json.loads((d / "outcome.json").read_text())
+    meta["working-directory"] = cwd
+    (d / "outcome.json").write_text(json.dumps(meta))
+    return d
+
+
+def test_absolute_row_names_lose_the_working_directory(tmp_path):
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": node_case("/w/r/proj/tests/a.test.js")})
+    with_cwd(d, "/w/r/proj/")
+    result = load_level("unit", [d], root="/w/r")
+    assert [r.key for r in result.rows] == ["tests/a.test.js"]
+
+
+def test_absolute_row_names_lose_the_root_without_a_working_directory(tmp_path):
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": node_case("/w/r/proj/tests/a.test.js")})
+    result = load_level("unit", [d], root="/w/r")
+    assert [r.key for r in result.rows] == ["proj/tests/a.test.js"]
+
+
+def test_failed_entries_use_the_relative_name(tmp_path):
+    xml = '<testsuites><testcase file="/w/r/t.js" name="t"><failure message="x"/></testcase></testsuites>'
+    d = artifact(tmp_path, "unit", "unit", "failure", files={"r.xml": xml})
+    result = load_level("unit", [d], root="/w/r/")
+    assert [c.row for c in result.failed] == ["t.js"]
+
+
+def test_windows_paths_are_made_relative(tmp_path):
+    xml = node_case("C:\\w\\proj\\t.js")
+    d = with_cwd(artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml}), "C:\\w\\proj")
+    assert [r.key for r in load_level("unit", [d]).rows] == ["t.js"]
+
+
+@pytest.mark.parametrize("cwd", [None, 5, "", "/", ["/w"]])
+def test_unusable_working_directory_is_ignored(tmp_path, cwd):
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": node_case("/w/t.js")})
+    with_cwd(d, cwd)
+    assert [r.key for r in load_level("unit", [d]).rows] == ["/w/t.js"]
+    assert [r.key for r in load_level("unit", [d], root="/").rows] == ["/w/t.js"]
+
+
+def test_names_outside_the_bases_are_kept(tmp_path):
+    xml = '<testsuites><testcase file="/wx/t.js" name="t"/><testcase classname="a\\b" name="u"/></testsuites>'
+    d = with_cwd(artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml}), "/w")
+    assert [r.key for r in load_level("unit", [d], root="/w").rows] == ["/wx/t.js", "a/b"]
+
+
+def test_relative():
+    assert relative("/w/a/b.py", ["/w/a", "/w"]) == "b.py"
+    assert relative("/w/a/b.py", ["/w", "/w/a"]) == "a/b.py"
+    assert relative("/w/a/b.py", ["", "/"]) == "/w/a/b.py"
+    assert relative("C:\\x\\b.py", ["/w"]) == "C:/x/b.py"
+
+
+def test_root_is_also_tried_resolved(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": node_case(f"{real}/t.js")})
+    assert [r.key for r in load_level("unit", [d], root=str(tmp_path / "link")).rows] == ["t.js"]
+
+
+def test_level_suffix_dropped_from_the_id_prefix(tmp_path):
+    xml = '<testsuites><testcase file="t.js" name="t"/></testsuites>'
+    d1 = artifact(tmp_path, "example-node-unit", "unit", "success", files={"r.xml": xml})
+    d2 = artifact(tmp_path, "example-python-unit", "unit", "failure")
+    d3 = artifact(tmp_path, "other", "unit", "success", files={"r.xml": xml})
+    result = load_level("unit", [d1, d2, d3])
+    assert [r.key for r in result.rows] == ["example-node: t.js", "example-python", "other: t.js"]
+
+
+def test_level_suffix_kept_when_ids_would_collapse(tmp_path):
+    xml = '<testsuites><testcase file="t.js" name="t"/></testsuites>'
+    d1 = artifact(tmp_path, "a-unit", "unit", "success", files={"r.xml": xml})
+    d2 = artifact(tmp_path, "a", "unit", "success", files={"r.xml": xml})
+    result = load_level("unit", [d1, d2])
+    assert [r.key for r in result.rows] == ["a-unit: t.js", "a: t.js"]
+
+
+def test_single_id_keeps_its_full_name_for_artifact_rows(tmp_path):
+    d = artifact(tmp_path, "example-unit", "unit", "failure")
+    assert [r.key for r in load_level("unit", [d]).rows] == ["example-unit"]
 
 
 def test_failing_command_with_clean_xml_is_not_green(tmp_path):
@@ -257,3 +389,13 @@ def test_failed_command_stays_red_and_keeps_its_note_when_expected_is_invalid(tm
     (row,) = [r for r in result.rows if r.key == "unit"]
     assert row.note == (COMMAND_FAILED if with_xml else NO_RESULTS_FAILED)
     assert not result.ok
+
+
+def test_expected_names_use_forward_slashes(tmp_path):
+    xml = '<testsuites><testcase file="C:\\w\\p\\t.js" name="t"/></testsuites>'
+    d = with_cwd(artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml}), "C:\\w")
+    meta = json.loads((d / "outcome.json").read_text())
+    meta["expected"] = ["p\\t.js"]
+    (d / "outcome.json").write_text(json.dumps(meta))
+    result = load_level("unit", [d])
+    assert [(r.key, r.note) for r in result.rows] == [("p/t.js", "")]
