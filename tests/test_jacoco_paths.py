@@ -269,3 +269,69 @@ def test_is_jacoco_reads_only_the_root(tmp_path):
     binary = tmp_path / "b.xml"
     binary.write_bytes(b'<?xml version="1.0" encoding="utf-8"?><a>\xff\xfe</a>')
     assert not is_jacoco(binary)
+
+
+def kotlin_report(tmp_path: Path, module: str, package: str = "org/acme/text", name: str = "Text.kt") -> Path:
+    report = tmp_path / module / "build/reports/kover/report.xml"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(
+        f'<report name="r"><package name="{package}"><sourcefile name="{name}"/></package></report>'
+    )
+    return report
+
+
+@pytest.mark.parametrize(
+    "directory", ["src/main/kotlin/text", "src/main/kotlin/acme/text", "src/main/kotlin"]
+)
+def test_file_name_fallback_accepts_omitted_root_packages(tmp_path, directory):
+    touch(tmp_path / "app" / directory / "Text.kt")
+    report = kotlin_report(tmp_path, "app")
+    assert rewrite(report, report, tmp_path) == 1
+    assert names(report)[1] == [f"app/{directory}/Text.kt"]
+
+
+def test_file_name_fallback_rejects_other_packages(tmp_path, capsys):
+    # The real Mapper is generated under build/; a same-named file in another package is not it.
+    touch(tmp_path / "settings.gradle.kts")
+    touch(tmp_path / "a/build.gradle.kts")
+    touch(tmp_path / "a/build/generated/ksp/main/kotlin/org/acme/data/Mapper.kt")
+    touch(tmp_path / "b/src/main/kotlin/org/acme/ui/Mapper.kt")
+    report = kotlin_report(tmp_path, "a", "org/acme/data", "Mapper.kt")
+    assert rewrite(report, report, tmp_path) == 0
+    assert names(report)[1] == ["Mapper.kt"]
+    assert "source file org/acme/data/Mapper.kt not found or ambiguous" in capsys.readouterr().out
+    touch(tmp_path / "b/src/main/kotlin/acme/Mapper.kt")
+    jacoco_paths._INDEX_CACHE.clear()
+    assert rewrite(report, report, tmp_path) == 0
+
+
+def test_default_package_needs_the_source_root(tmp_path):
+    touch(tmp_path / "app/src/main/java/other/Main.java")
+    report = kotlin_report(tmp_path, "app", "", "Main.java")
+    assert rewrite(report, report, tmp_path) == 0
+    touch(tmp_path / "app/src/main/java/Main.java")
+    jacoco_paths._INDEX_CACHE.clear()
+    assert rewrite(report, report, tmp_path) == 1
+    assert names(report)[1] == ["app/src/main/java/Main.java"]
+
+
+def test_exact_match_elsewhere_and_fallback_in_own_module_is_ambiguous(tmp_path, capsys):
+    touch(tmp_path / "settings.gradle")
+    touch(tmp_path / "a/src/main/kotlin/org/acme/text/Text.kt")
+    touch(tmp_path / "b/src/main/kotlin/text/Text.kt")
+    report = kotlin_report(tmp_path, "b")
+    assert rewrite(report, report, tmp_path) == 0
+    assert "org/acme/text/Text.kt not found or ambiguous" in capsys.readouterr().out
+    (tmp_path / "b/src/main/kotlin/text/Text.kt").unlink()
+    jacoco_paths._INDEX_CACHE.clear()
+    assert rewrite(report, report, tmp_path) == 1
+    assert names(report)[1] == ["a/src/main/kotlin/org/acme/text/Text.kt"]
+
+
+def test_exact_match_in_own_module_beats_fallbacks(tmp_path):
+    touch(tmp_path / "settings.gradle")
+    touch(tmp_path / "b/src/main/kotlin/org/acme/text/Text.kt")
+    touch(tmp_path / "b/src/main/kotlin/text/Text.kt")
+    report = kotlin_report(tmp_path, "b")
+    assert rewrite(report, report, tmp_path) == 1
+    assert names(report)[1] == ["b/src/main/kotlin/org/acme/text/Text.kt"]

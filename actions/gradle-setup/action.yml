@@ -33,7 +33,8 @@ runs:
         distribution: temurin
         java-version: ${{ inputs.java-version }}
 
-    # setup-android splits its packages on single spaces, so any whitespace becomes one space.
+    # setup-android splits its packages on single spaces, so any whitespace becomes one space;
+    # whitespace alone counts as empty and skips the Android SDK setup.
     - name: Normalise the Android SDK packages
       id: android
       if: inputs.android-sdk-packages != ''
@@ -45,7 +46,7 @@ runs:
         echo "packages=${packages[*]}" >> "$GITHUB_OUTPUT"
 
     - name: Set up the Android SDK
-      if: inputs.android-sdk-packages != ''
+      if: steps.android.outputs.packages != ''
       uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       with:
         packages: ${{ steps.android.outputs.packages }}

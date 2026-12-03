@@ -7,8 +7,9 @@ the report, which ReportGenerator then resolves.
 
 The search covers the Gradle root (the nearest directory above the report, within the workspace,
 that holds settings.gradle(.kts)), so aggregated reports of a separate subproject resolve too.
-A file is matched by `<package dir>/<file name>`; failing that, by its file name alone under a
-`src/` directory (Kotlin may omit the common root package directory). Among several matches,
+A file is matched by `<package dir>/<file name>`; failing that, by a file under a
+`src/<set>/<language>/` root whose directory is a trailing part of the package (Kotlin may omit
+the common root package directory), never by a file of another package. Among several matches,
 those in the report's own module win, then those under `src/main/`. Files that stay unresolved or
 ambiguous keep their name and get a `::warning::`. Other files, such as Cobertura or LCOV, are
 left alone.
@@ -82,18 +83,50 @@ def _prefer(matches: list[str], keep: Callable[[str], bool]) -> list[str]:
     return [path for path in matches if keep(path)] or matches
 
 
-def find_source(index: dict[str, list[str]], package: str, name: str, module: str) -> str | None:
-    """Return the one path for package/name, or None when there is none or no single best one."""
-    candidates = index.get(name, [])
-    suffix = f"/{package}/{name}" if package else f"/{name}"
-    matches = [path for path in candidates if Path(path).as_posix().endswith(suffix)]
-    if not matches:
-        matches = [path for path in candidates if "/src/" in Path(path).as_posix()]
+def _package_dirs(path: str) -> list[tuple[str, ...]]:
+    """Directories of path below each `src/<set>/<language>/` source root it could sit in."""
+    parts = Path(path).parts[:-1]
+    return [parts[i + 3 :] for i, part in enumerate(parts) if part == "src" and i + 3 <= len(parts)]
+
+
+def _exact(path: str, package: tuple[str, ...]) -> bool:
+    if package:
+        return Path(path).parts[-1 - len(package) : -1] == package
+    return () in _package_dirs(path)
+
+
+def _omitted_root(path: str, package: tuple[str, ...]) -> bool:
+    """Kotlin may drop a common root: org/acme/text may live in text/, acme/text/ or the root."""
+    return any(
+        len(dirs) < len(package) and package[len(package) - len(dirs) :] == dirs
+        for dirs in _package_dirs(path)
+    )
+
+
+def _single(matches: list[str], module: str) -> str | None:
     if len(matches) > 1:
         matches = _prefer(matches, lambda path: _inside(path, module))
     if len(matches) > 1:
         matches = _prefer(matches, lambda path: "/src/main/" in Path(path).as_posix())
     return matches[0] if len(matches) == 1 else None
+
+
+def find_source(index: dict[str, list[str]], package: str, name: str, module: str) -> str | None:
+    """Return the one path for package/name, or None when there is none or no single best one.
+
+    Exact package directories win. A file whose directory is only a trailing part of the package
+    (or the source root) counts when there is no exact match, and makes an exact match in another
+    module ambiguous when it sits in the report's own module.
+    """
+    candidates = index.get(name, [])
+    parts = tuple(p for p in package.split("/") if p)
+    exact = [path for path in candidates if _exact(path, parts)]
+    fallback = [path for path in candidates if path not in exact and _omitted_root(path, parts)]
+    own_exact = [path for path in exact if _inside(path, module)]
+    own_fallback = [path for path in fallback if _inside(path, module)]
+    if exact and not own_exact and own_fallback:
+        return None
+    return _single(exact or fallback, module)
 
 
 def shown_path(path: str, workspace: str) -> str:
@@ -105,7 +138,8 @@ def shown_path(path: str, workspace: str) -> str:
 def is_jacoco(report: Path) -> bool:
     """Tell from the root element alone whether report is a JaCoCo XML report."""
     try:
-        _, element = next(ET.iterparse(report, events=("start",)))
+        with open(report, "rb") as handle:
+            _, element = next(ET.iterparse(handle, events=("start",)))
     except (ET.ParseError, UnicodeDecodeError, StopIteration):
         return False
     return element.tag == "report" and element.get("name") is not None
