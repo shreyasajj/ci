@@ -27,6 +27,13 @@ runs:
         pattern: ci-coverage-*
         path: ${{ github.workspace }}/.ci-report/coverage-in
 
+    # ReportGenerator skips a file it cannot read and still succeeds, so every downloaded coverage
+    # file is checked first; a bad one fails its level and combined through --coverage-failed.
+    - name: Check coverage files
+      id: check-coverage
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/coverage_inputs.py" --dir .ci-report/coverage-in
+
     # The report job has no checkout, so ReportGenerator cannot read the sources and logs
     # "File ... does not exist (any more)" for every file. It logs that at Error level
     # (CodeFile.AnalyzeFile), so only verbosity Off hides it; sourcedirs stays for path mapping.
@@ -99,6 +106,7 @@ runs:
       if: always()
       shell: bash
       env:
+        CHECK_FAILED: ${{ steps.check-coverage.outputs.failed }}
         MERGE_UNIT: ${{ steps.merge-unit.outcome }}
         MERGE_COMPONENT: ${{ steps.merge-component.outcome }}
         MERGE_INTEGRATION: ${{ steps.merge-integration.outcome }}
@@ -109,7 +117,7 @@ runs:
         WORKSPACE: ${{ github.workspace }}
       run: |
         mkdir -p .ci-report/coverage
-        failed=""
+        failed="$CHECK_FAILED,"
         [ "$MERGE_UNIT" = failure ] && failed+="unit,"
         [ "$MERGE_COMPONENT" = failure ] && failed+="component,"
         [ "$MERGE_INTEGRATION" = failure ] && failed+="integration,"

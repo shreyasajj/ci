@@ -274,13 +274,44 @@ def test_unusable_working_directory_is_ignored(tmp_path, cwd):
 def test_names_outside_the_bases_are_kept(tmp_path):
     xml = '<testsuites><testcase file="/wx/t.js" name="t"/><testcase classname="a\\b" name="u"/></testsuites>'
     d = with_cwd(artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml}), "/w")
-    assert [r.key for r in load_level("unit", [d], root="/w").rows] == ["/wx/t.js", "a\\b"]
+    assert [r.key for r in load_level("unit", [d], root="/w").rows] == ["/wx/t.js", "a/b"]
 
 
 def test_relative():
     assert relative("/w/a/b.py", ["/w/a", "/w"]) == "b.py"
     assert relative("/w/a/b.py", ["/w", "/w/a"]) == "a/b.py"
     assert relative("/w/a/b.py", ["", "/"]) == "/w/a/b.py"
+    assert relative("C:\\x\\b.py", ["/w"]) == "C:/x/b.py"
+
+
+def test_root_is_also_tried_resolved(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "link").symlink_to(real)
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": node_case(f"{real}/t.js")})
+    assert [r.key for r in load_level("unit", [d], root=str(tmp_path / "link")).rows] == ["t.js"]
+
+
+def test_level_suffix_dropped_from_the_id_prefix(tmp_path):
+    xml = '<testsuites><testcase file="t.js" name="t"/></testsuites>'
+    d1 = artifact(tmp_path, "example-node-unit", "unit", "success", files={"r.xml": xml})
+    d2 = artifact(tmp_path, "example-python-unit", "unit", "failure")
+    d3 = artifact(tmp_path, "other", "unit", "success", files={"r.xml": xml})
+    result = load_level("unit", [d1, d2, d3])
+    assert [r.key for r in result.rows] == ["example-node: t.js", "example-python", "other: t.js"]
+
+
+def test_level_suffix_kept_when_ids_would_collapse(tmp_path):
+    xml = '<testsuites><testcase file="t.js" name="t"/></testsuites>'
+    d1 = artifact(tmp_path, "a-unit", "unit", "success", files={"r.xml": xml})
+    d2 = artifact(tmp_path, "a", "unit", "success", files={"r.xml": xml})
+    result = load_level("unit", [d1, d2])
+    assert [r.key for r in result.rows] == ["a-unit: t.js", "a: t.js"]
+
+
+def test_single_id_keeps_its_full_name_for_artifact_rows(tmp_path):
+    d = artifact(tmp_path, "example-unit", "unit", "failure")
+    assert [r.key for r in load_level("unit", [d]).rows] == ["example-unit"]
 
 
 def test_failing_command_with_clean_xml_is_not_green(tmp_path):

@@ -272,7 +272,7 @@ def render(
 
 def normalise_path(path: str, root: str) -> str:
     """Make path relative to root when it lies under it; use forward slashes."""
-    slashed = relative(path, [root, os.path.realpath(root)]).replace("\\", "/")
+    slashed = relative(path, [root, os.path.realpath(root)])
     while slashed.startswith("./"):
         slashed = slashed[2:]
     return slashed

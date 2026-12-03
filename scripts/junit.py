@@ -1,6 +1,7 @@
 """Read JUnit XML results, grouped per test level."""
 
 import json
+import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -133,7 +134,7 @@ def parse_junit(path: Path) -> list[TestCase]:
 
 
 def relative(path: str, bases: list[str]) -> str:
-    """Path relative to the first base it lies under, with forward slashes; else path unchanged.
+    """Path relative to the first base it lies under; always with forward slashes.
 
     Empty bases and the filesystem root are ignored, so they never strip anything.
     """
@@ -142,7 +143,7 @@ def relative(path: str, bases: list[str]) -> str:
         base = base.replace("\\", "/").rstrip("/")
         if base and slashed.startswith(base + "/"):
             return slashed[len(base) + 1 :]
-    return path
+    return slashed
 
 
 def _read_outcome(directory: Path) -> dict | None:
@@ -154,12 +155,19 @@ def _read_outcome(directory: Path) -> dict | None:
     return meta if isinstance(meta, dict) else None
 
 
+def _short_names(ids: set[str], level: str) -> dict[str, str]:
+    """Names for the ids of one level without a trailing -<level>, unless two would collapse."""
+    suffix = f"-{level}"
+    short = {i: i.removesuffix(suffix) or i for i in ids}
+    return short if len(set(short.values())) == len(ids) else {i: i for i in ids}
+
+
 def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -> LevelResult:
     """Combine the artifact directories of one test level into a LevelResult.
 
     Rows of different artifacts never merge: when the level has several artifact ids, every row
-    and failed or skipped entry is named "<id>: <name>". Absolute names lose the working
-    directory recorded in outcome.json, else `root`.
+    and failed or skipped entry is named "<id>: <name>" (a trailing -<level> is dropped from the
+    id). Absolute names lose the working directory recorded in outcome.json, else `root`.
     """
     result = LevelResult(level)
     rows: dict[str, Row] = {}
@@ -167,6 +175,8 @@ def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -
     metas = [(directory, _read_outcome(directory)) for directory in artifact_dirs]
     ids = {str(meta.get("id") or directory.name) if meta else directory.name for directory, meta in metas}
     several = len(ids) > 1
+    names_of = _short_names(ids, level) if several else {i: i for i in ids}
+    roots = [root, os.path.realpath(root)] if root else []
 
     def row_for(key: str) -> Row:
         if key not in rows:
@@ -176,13 +186,13 @@ def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -
     for directory, found in metas:
         missing = found is None
         meta = found or {}
-        key = str(meta.get("id") or directory.name)
+        key = names_of[str(meta.get("id") or directory.name)]
         if missing:
             row_for(key).note = NO_OUTCOME
         command_ok = meta.get("outcome") == "success"
         failed_before = len(result.failed)
         cwd = meta.get("working-directory")
-        bases = [b for b in (cwd, root) if isinstance(b, str)]
+        bases = [cwd, *roots] if isinstance(cwd, str) else roots
         prefix = f"{key}: " if several else ""
 
         names = meta.get("expected")

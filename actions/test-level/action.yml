@@ -30,7 +30,9 @@ inputs:
     description: Directory the command runs in and the globs are relative to.
     default: "."
   expected:
-    description: Newline list of test names that must appear in the results.
+    description: >-
+      Newline list of test names that must appear in the results, as the report names them:
+      absolute file paths are relative to working-directory.
     default: ""
 runs:
   using: composite
