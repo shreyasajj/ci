@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="0.375" branch-rate="0.25" lines-covered="6" lines-valid="16" branches-covered="1" branches-valid="4" complexity="NaN" version="0" timestamp="1796263884">
+  <sources>
+    <source>py</source>
+  </sources>
+  <packages>
+    <package name="pkg" line-rate="0.375" branch-rate="0.25" complexity="NaN">
+      <classes>
+        <class name="__init__.py" filename="py/pkg/__init__.py" line-rate="1" branch-rate="1" complexity="NaN">
+          <methods />
+          <lines />
+        </class>
+        <class name="calc.py" filename="py/pkg/calc.py" line-rate="0.6" branch-rate="0.25" complexity="NaN">
+          <methods />
+          <lines>
+            <line number="1" hits="1" branch="false" />
+            <line number="2" hits="1" branch="false" />
+            <line number="5" hits="1" branch="false" />
+            <line number="6" hits="1" branch="true" condition-coverage="50% (1/2)" />
+            <line number="7" hits="1" branch="false" />
+            <line number="8" hits="0" branch="true" condition-coverage="0% (0/2)" />
+            <line number="9" hits="0" branch="false" />
+            <line number="10" hits="0" branch="false" />
+            <line number="13" hits="1" branch="false" />
+            <line number="14" hits="0" branch="false" />
+          </lines>
+        </class>
+        <class name="never.py" filename="py/pkg/never.py" line-rate="0" branch-rate="1" complexity="NaN">
+          <methods />
+          <lines>
+            <line number="1" hits="0" branch="false" />
+            <line number="2" hits="0" branch="false" />
+            <line number="3" hits="0" branch="false" />
+            <line number="6" hits="0" branch="false" />
+            <line number="7" hits="0" branch="false" />
+            <line number="8" hits="0" branch="false" />
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>
