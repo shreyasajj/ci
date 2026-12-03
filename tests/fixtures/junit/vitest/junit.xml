@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="1" errors="0" time="0.002082042">
+    <testsuite name="sample.test.js" timestamp="2026-12-03T02:09:46.258Z" hostname="Mac.localdomain" tests="3" failures="1" errors="0" skipped="1" time="0.002082042">
+        <testcase classname="sample.test.js" name="ok" time="0.00062575">
+        </testcase>
+        <testcase classname="sample.test.js" name="bad" time="0.000961209">
+            <failure message="expected a|b
+second line" type="Error">
+Error: expected a|b
+second line
+ ❯ sample.test.js:3:27
+            </failure>
+        </testcase>
+        <testcase classname="sample.test.js" name="skipped" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+</testsuites>

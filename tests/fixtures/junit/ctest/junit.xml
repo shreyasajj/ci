@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="3"
+	failures="1"
+	disabled="0"
+	skipped="1"
+	hostname=""
+	time="0"
+	timestamp="2026-12-03T02:10:50"
+	>
+	<testcase name="ok" classname="ok" time="0.00392104" status="run">
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="bad" classname="bad" time="0.00038625" status="fail">
+		<failure message="Failed"/>
+		<properties/>
+		<system-out>expected a|b
+second line
+</system-out>
+	</testcase>
+	<testcase name="skipped" classname="skipped" time="0.000339334" status="notrun">
+		<skipped message="SKIP_RETURN_CODE=77"/>
+		<properties/>
+		<system-out>skipping
+</system-out>
+	</testcase>
+</testsuite>
