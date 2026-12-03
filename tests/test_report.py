@@ -352,3 +352,56 @@ def test_runs_as_script(tmp_path):
             init_globals={},
         )
     assert exc.value.code == 2
+
+
+def test_merge_failed_coverage_fails_closed():
+    md, reasons = run(
+        tests={"integration": level("integration")},
+        coverage={"unit": cov(), "combined": cov()},
+        merge_failed=["unit", "integration", "combined"],
+    )
+    assert md.count("⚠️ coverage merge failed") == 3
+    assert "**100.0%**" not in md
+    assert reasons == [
+        "coverage merge failed for unit",
+        "coverage merge failed for integration",
+        "coverage merge failed for combined",
+    ]
+
+
+def test_merge_failed_for_absent_level_reported():
+    md, reasons = run(merge_failed=["component"])
+    assert reasons == ["coverage merge failed for component"]
+    assert "| component | ⏭️ not in this repository | – | – | – | ⚠️ coverage merge failed |" in md
+
+
+def test_merge_failed_wins_over_unreadable():
+    _, reasons = run(unreadable=["combined"], merge_failed=["combined"])
+    assert reasons == ["coverage merge failed for combined"]
+
+
+def test_cli_coverage_failed(tmp_path, capsys):
+    args = ["--title", "T", "--results", str(tmp_path), "--coverage", str(tmp_path)]
+    assert main([*args, "--coverage-failed", " unit, ,combined "]) == 1
+    captured = capsys.readouterr()
+    assert "⚠️ coverage merge failed" in captured.out
+    assert "::error::coverage merge failed for unit" in captured.err
+    assert "::error::coverage merge failed for combined" in captured.err
+    assert main([*args, "--coverage-failed", ""]) == 0
+
+
+def test_cli_rejects_unknown_coverage_failed(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        main(
+            [
+                "--title",
+                "T",
+                "--results",
+                str(tmp_path),
+                "--coverage",
+                str(tmp_path),
+                "--coverage-failed",
+                "lint",
+            ]
+        )
+    assert exc.value.code == 2

@@ -1,5 +1,7 @@
 name: Report
-description: Combine the test and coverage artifacts of all levels into the job summary and enforce the gates.
+description: >-
+  Combine the test and coverage artifacts of all levels into the job summary and enforce the
+  gates. The report Markdown is also printed in the job log.
 inputs:
   title:
     description: Heading of the report.
@@ -25,8 +27,13 @@ runs:
         pattern: ci-coverage-*
         path: ${{ github.workspace }}/.ci-report/coverage-in
 
+    # test-level uploads each coverage artifact flat (no subdirectories), so `*/*` matches exactly
+    # the coverage files; `**` would also match the directories, which ReportGenerator rejects.
+    # A failed merge does not stop the report: Render marks that level and fails the job.
     - name: Merge unit coverage
-      if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/**') != ''
+      id: merge-unit
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/*') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/ci-coverage-unit-*/*
@@ -35,7 +42,9 @@ runs:
         targetdir: .ci-report/coverage/unit
 
     - name: Merge component coverage
-      if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/**') != ''
+      id: merge-component
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/*') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/ci-coverage-component-*/*
@@ -44,7 +53,9 @@ runs:
         targetdir: .ci-report/coverage/component
 
     - name: Merge integration coverage
-      if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/**') != ''
+      id: merge-integration
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/*') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/ci-coverage-integration-*/*
@@ -53,7 +64,9 @@ runs:
         targetdir: .ci-report/coverage/integration
 
     - name: Merge combined coverage
-      if: hashFiles('.ci-report/coverage-in/**') != ''
+      id: merge-combined
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/*/*') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/*/*
@@ -62,14 +75,24 @@ runs:
         targetdir: .ci-report/coverage/combined
 
     - name: Render report
+      if: always()
       shell: bash
       env:
+        MERGE_UNIT: ${{ steps.merge-unit.outcome }}
+        MERGE_COMPONENT: ${{ steps.merge-component.outcome }}
+        MERGE_INTEGRATION: ${{ steps.merge-integration.outcome }}
+        MERGE_COMBINED: ${{ steps.merge-combined.outcome }}
         INPUT_TITLE: ${{ inputs.title }}
         INPUT_GATES: ${{ inputs.gates }}
         INPUT_NEEDS: ${{ inputs.needs }}
         WORKSPACE: ${{ github.workspace }}
       run: |
         mkdir -p .ci-report/coverage
+        failed=""
+        [ "$MERGE_UNIT" = failure ] && failed+="unit,"
+        [ "$MERGE_COMPONENT" = failure ] && failed+="component,"
+        [ "$MERGE_INTEGRATION" = failure ] && failed+="integration,"
+        [ "$MERGE_COMBINED" = failure ] && failed+="combined,"
         set +e
         python3 "$GITHUB_ACTION_PATH/../../scripts/report.py" \
           --title "$INPUT_TITLE" \
@@ -77,6 +100,7 @@ runs:
           --coverage .ci-report/coverage \
           --gates "$INPUT_GATES" \
           --needs "$INPUT_NEEDS" \
+          --coverage-failed "$failed" \
           --root "$WORKSPACE" > "$RUNNER_TEMP/ci-report.md"
         status=$?
         set -e

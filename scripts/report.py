@@ -24,10 +24,13 @@ ABSENT = "⏭️ not in this repository"
 DASH = "–"
 NO_DATA = "no coverage data"
 UNREADABLE = "unreadable coverage data"
+MERGE_FAILED = "⚠️ coverage merge failed"
 ARTIFACT = re.compile(r"ci-tests-(unit|component|integration)-.+")
 OK_NEEDS = ("success", "skipped")
 
 Coverage = dict[str, FileCoverage]
+# coverage key -> (cell text, failure reason) for coverage that cannot be trusted
+Broken = dict[str, tuple[str, str]]
 
 
 def parse_gates(lines: str) -> dict[str, float]:
@@ -77,7 +80,7 @@ def _row_note(row: Row) -> str:
 def _summary_table(
     tests: dict[str, LevelResult | None],
     coverage: dict[str, Coverage | None],
-    unreadable: frozenset[str],
+    broken: Broken,
     gates: dict[str, float],
     reasons: list[str],
 ) -> list[str]:
@@ -91,9 +94,9 @@ def _summary_table(
             lines = DASH
             if level in gates:
                 reasons.append(f"{level} gate is set but there are no {level} test results")
-            if level in unreadable:
-                lines = UNREADABLE
-                reasons.append(f"{level} coverage data is unreadable")
+            if level in broken:
+                lines, reason = broken[level]
+                reasons.append(reason)
             out.append(f"| {level} | {ABSENT} | {DASH} | {DASH} | {DASH} | {lines} | {DASH} | {DASH} |")
             continue
         if not result.ok:
@@ -101,9 +104,10 @@ def _summary_table(
         status = "✅ passed" if result.ok else "❌ failed"
         cov = coverage.get(level)
         counts = f"{result.passed_total} | {result.failed_total} | {result.skipped_total}"
-        if level in unreadable:
-            cells = f"{UNREADABLE} | {DASH} | {DASH}"
-            reasons.append(f"{level} coverage data is unreadable")
+        if level in broken:
+            text, reason = broken[level]
+            cells = f"{text} | {DASH} | {DASH}"
+            reasons.append(reason)
         elif cov is None or total(cov.values()).lines_total == 0:
             cells = f"{NO_DATA} | {DASH} | {DASH}"
             if level in gates:
@@ -119,7 +123,7 @@ def _summary_table(
             )
             _check_gate(level, t, gates, reasons)
         out.append(f"| {level} | {status} | {counts} | {cells} |")
-    out.append(_combined_row(coverage.get("combined"), "combined" in unreadable, gates, reasons))
+    out.append(_combined_row(coverage.get("combined"), broken.get("combined"), gates, reasons))
     return out
 
 
@@ -134,12 +138,15 @@ def _check_gate(name: str, t: FileCoverage, gates: dict[str, float], reasons: li
     return met
 
 
-def _combined_row(cov: Coverage | None, unreadable: bool, gates: dict[str, float], reasons: list[str]) -> str:
+def _combined_row(
+    cov: Coverage | None, broken: tuple[str, str] | None, gates: dict[str, float], reasons: list[str]
+) -> str:
     gated = "combined" in gates
     empty = f"{DASH} | {DASH} | {DASH}"
-    if unreadable:
-        reasons.append("combined coverage data is unreadable")
-        return f"| Combined | {DASH} | {empty} | {UNREADABLE} | {DASH} | {DASH} |"
+    if broken is not None:
+        text, reason = broken
+        reasons.append(reason)
+        return f"| Combined | {DASH} | {empty} | {text} | {DASH} | {DASH} |"
     t = total(cov.values()) if cov is not None else None
     if t is None or t.lines_total == 0:
         if gated:
@@ -242,14 +249,18 @@ def render(
     gates: dict[str, float],
     needs: dict[str, str],
     unreadable: Iterable[str] = (),
+    merge_failed: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     """Return the Markdown report and the failure reasons (empty means pass).
 
-    `unreadable` names the coverage keys whose Cobertura file could not be parsed.
+    `unreadable` names the coverage keys whose Cobertura file could not be parsed and
+    `merge_failed` those whose coverage merge failed; both fail the report, gate or not.
     """
     reasons: list[str] = []
     out = [f"## {cell(title)}", ""]
-    out += _summary_table(tests, coverage, frozenset(unreadable), gates, reasons)
+    broken: Broken = {key: (UNREADABLE, f"{key} coverage data is unreadable") for key in unreadable}
+    broken.update({key: (MERGE_FAILED, f"coverage merge failed for {key}") for key in merge_failed})
+    out += _summary_table(tests, coverage, broken, gates, reasons)
     out += _jobs(needs, reasons)
     for level in LEVELS:
         result = tests.get(level)
@@ -312,6 +323,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--coverage", required=True, type=Path)
     parser.add_argument("--gates", default="")
     parser.add_argument("--needs", default="{}")
+    parser.add_argument(
+        "--coverage-failed", default="", help="comma separated coverage keys whose merge failed"
+    )
     parser.add_argument("--root", default=os.environ.get("GITHUB_WORKSPACE") or os.getcwd())
     args = parser.parse_args(argv)
     try:
@@ -319,6 +333,10 @@ def main(argv: list[str] | None = None) -> int:
         raw = json.loads(args.needs or "{}")
         if not isinstance(raw, dict):
             raise ValueError("--needs must be a JSON object")  # noqa: TRY004
+        merge_failed = [key.strip() for key in args.coverage_failed.split(",") if key.strip()]
+        for key in merge_failed:
+            if key not in GATE_KEYS:
+                raise ValueError(f"--coverage-failed: unknown coverage key {key!r}")
     except ValueError as err:
         parser.error(str(err))
     needs = {
@@ -326,7 +344,9 @@ def main(argv: list[str] | None = None) -> int:
         for job, info in raw.items()
     }
     coverage, unreadable = _load_coverage(args.coverage, args.root)
-    markdown, reasons = render(args.title, _load_tests(args.results), coverage, gates, needs, unreadable)
+    markdown, reasons = render(
+        args.title, _load_tests(args.results), coverage, gates, needs, unreadable, merge_failed
+    )
     sys.stdout.write(markdown)
     for reason in reasons:
         print(f"::error::{' '.join(reason.split())}", file=sys.stderr)
