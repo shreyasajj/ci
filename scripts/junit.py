@@ -14,6 +14,10 @@ Outcome = Literal["passed", "failed", "skipped"]
 QT_FIXTURES = frozenset({"initTestCase", "cleanupTestCase"})
 
 NO_RESULTS_FAILED = "no results: the command failed before writing any"
+COMMAND_FAILED = "command failed but no failing test was reported"
+NO_OUTCOME = "no outcome.json: the test step did not finish"
+BAD_NOTES = ("crashed", "no results", "command failed", "no outcome.json")
+MAX_DETAIL = 2000
 
 
 class JunitError(Exception):
@@ -42,7 +46,7 @@ class Row:
 
     @property
     def bad(self) -> bool:
-        return self.failed > 0 or self.note.startswith(("crashed", "no results"))
+        return self.failed > 0 or self.note.startswith(BAD_NOTES)
 
 
 @dataclass
@@ -80,6 +84,17 @@ def _message(element: ET.Element) -> str:
     return element.get("message") or (element.text or "").strip()
 
 
+def _failure_message(case: ET.Element, element: ET.Element) -> str:
+    """Message of a failure; add the test's own output when the message says too little."""
+    message = _message(element)
+    if len(message.split()) > 1:
+        return message
+    out = (case.findtext("system-out") or "").strip()
+    if not out:
+        return message
+    return f"{message}\n{out[:MAX_DETAIL]}".strip()
+
+
 def _cases(element: ET.Element, suite: str):
     for child in element:
         if child.tag == "testsuite":
@@ -106,7 +121,7 @@ def parse_junit(path: Path) -> list[TestCase]:
         message = ""
         for child in case:
             if child.tag in ("failure", "error"):
-                outcome, message = "failed", _message(child)
+                outcome, message = "failed", _failure_message(case, child)
                 break
             if child.tag == "skipped":
                 outcome, message = "skipped", _message(child)
@@ -116,14 +131,13 @@ def parse_junit(path: Path) -> list[TestCase]:
     return cases
 
 
-def _read_outcome(directory: Path) -> dict:
+def _read_outcome(directory: Path) -> dict | None:
+    """The directory's outcome.json, or None when it is missing or unusable."""
     try:
         meta = json.loads((directory / "outcome.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as err:
-        raise JunitError(f"{directory}: cannot read outcome.json ({err})") from err
-    if not isinstance(meta, dict):
-        raise JunitError(f"{directory}: outcome.json is not an object")
-    return meta
+    except (OSError, ValueError):
+        return None
+    return meta if isinstance(meta, dict) else None
 
 
 def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
@@ -139,13 +153,19 @@ def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
 
     for directory in artifact_dirs:
         meta = _read_outcome(directory)
+        missing = meta is None
+        if meta is None:
+            meta = {}
+            row_for(directory.name).note = NO_OUTCOME
+        command_ok = meta.get("outcome") == "success"
+        failed_before = len(result.failed)
         for name in meta.get("expected") or []:
             if name not in expected:
                 expected.append(name)
         files = sorted(directory.rglob("*.xml"))
-        if not files and meta.get("outcome") == "failure":
-            key = str(meta.get("id") or directory.name)
-            row_for(key).note = NO_RESULTS_FAILED
+        key = str(meta.get("id") or directory.name)
+        if not files and not command_ok and not missing:
+            row_for(key).note = row_for(key).note or NO_RESULTS_FAILED
         for file in files:
             try:
                 cases = parse_junit(file)
@@ -167,6 +187,9 @@ def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
                 else:
                     row.skipped += 1
                     result.skipped.append(case)
+
+        if files and not command_ok and len(result.failed) == failed_before and not missing:
+            row_for(key).note = row_for(key).note or COMMAND_FAILED
 
     for name in expected:
         if name not in rows:

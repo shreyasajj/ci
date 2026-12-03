@@ -28,8 +28,10 @@ def test_parse_tool_counts(tool):
     assert counts(cases) == {"passed": 1, "failed": 1, "skipped": 1}
     failed = next(c for c in cases if c.outcome == "failed")
     if tool == "ctest":
-        # ctest keeps the program output in <system-out>; the message is its own.
-        assert failed.message == "Failed"
+        # ctest keeps the program output in <system-out>; it is appended to the message.
+        assert failed.message.startswith("Failed")
+        assert "a|b" in failed.message
+        assert "second line" in failed.message
     else:
         assert "a|b" in failed.message
         assert "second line" in failed.message
@@ -110,7 +112,7 @@ def test_load_level_counts_and_failed_lists(tmp_path):
     d = artifact(tmp_path, "unit", "unit", "failure", files={"deep/er/junit.xml": fixture_text("pytest")})
     result = load_level("unit", [d])
     assert isinstance(result, LevelResult)
-    assert result.rows == [Row("test_sample", 1, 1, 1, result.rows[0].time)]
+    assert result.rows == [Row("test_sample", 1, 1, 1, pytest.approx(0.024))]
     assert (result.passed_total, result.failed_total, result.skipped_total) == (1, 1, 1)
     assert [c.name for c in result.failed] == ["test_bad"]
     assert [c.name for c in result.skipped] == ["test_skipped"]
@@ -169,3 +171,39 @@ def test_rows_summed_across_artifacts(tmp_path):
     (row,) = result.rows
     assert (row.key, row.passed, row.failed, row.skipped, row.time) == ("k", 2, 0, 1, 3.0)
     assert result.ok is True
+
+
+def test_failing_command_with_clean_xml_is_not_green(tmp_path):
+    xml = '<testsuite name="S"><testcase classname="C" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "failure", files={"r.xml": xml})
+    result = load_level("unit", [d])
+    notes = [r.note for r in result.rows]
+    assert "command failed but no failing test was reported" in notes
+    assert result.ok is False
+
+
+@pytest.mark.parametrize("outcome", ["cancelled", "skipped", "", "weird"])
+def test_any_outcome_but_success_is_a_failed_command(tmp_path, outcome):
+    xml = '<testsuite name="S"><testcase classname="C" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", outcome, files={"r.xml": xml})
+    assert load_level("unit", [d]).ok is False
+    d2 = artifact(tmp_path, "empty", "unit", outcome)
+    result = load_level("unit", [d2])
+    assert result.rows[0].note == "no results: the command failed before writing any"
+    assert result.ok is False
+
+
+def test_missing_outcome_json_is_a_row_not_an_exception(tmp_path):
+    d = tmp_path / "unit"
+    write(d / "r.xml", '<testsuite name="S"><testcase classname="C" name="t"/></testsuite>')
+    result = load_level("unit", [d])
+    assert any(r.note.startswith("no outcome.json") for r in result.rows)
+    assert result.ok is False
+
+
+def test_unreadable_outcome_json_is_a_row(tmp_path):
+    d = tmp_path / "unit"
+    write(d / "outcome.json", "{not json")
+    result = load_level("unit", [d])
+    assert result.rows[0].note.startswith("no outcome.json")
+    assert result.ok is False
