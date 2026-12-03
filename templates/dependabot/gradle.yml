@@ -7,9 +7,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
-    # Wait a week before proposing a new release; security updates are not delayed.
+    # Wait a week before proposing a new release; security updates are not delayed. Releases of
+    # the shared CI (shreyasajj/ci) are proposed at once.
     cooldown:
       default-days: 7
+      exclude: ["shreyasajj/ci*"]
     groups:
       github-actions:
         patterns: ["*"]

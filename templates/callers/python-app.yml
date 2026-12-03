@@ -73,13 +73,25 @@ jobs:
         uses: shreyasajj/ci/actions/python-setup@0000000000000000000000000000000000000000 # v1.0.0
         with:
           install: python -m pip install build
-      # The version goes into the built files only; it is never committed. This assumes a static
-      # `version = "..."` line in pyproject.toml's [project] table.
+      # The version goes into the built files only; it is never committed. Needs a static
+      # `version = "..."` line in pyproject.toml's [project] table; only that line is rewritten.
       - name: Build
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+          python - <<'PY'
+          import os, re, sys, tomllib
+          text = open("pyproject.toml", encoding="utf-8").read()
+          project = tomllib.loads(text).get("project", {})
+          table = re.search(r"(?ms)^\[project\][ \t]*$(.*?)(?=^\[|\Z)", text)
+          line = re.compile(r'(?m)^version[ \t]*=[ \t]*"[^"\n]*"')
+          if "version" not in project or table is None or not line.search(table[1]):
+              print('::error::pyproject.toml needs a static version = "..." line under [project]')
+              sys.exit(1)
+          body = line.sub(f'version = "{os.environ["VERSION"]}"', table[1], count=1)
+          text = text[: table.start(1)] + body + text[table.end(1) :]
+          open("pyproject.toml", "w", encoding="utf-8").write(text)
+          PY
           python -m build --outdir dist
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

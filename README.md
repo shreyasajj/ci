@@ -148,8 +148,9 @@ nested inside another composite action). So pinning a workflow to one commit pin
 script it runs; nothing in this repository moves under a caller.
 
 A caller's own job that uses an action directly (`uses: shreyasajj/ci/actions/test-level@<sha>`)
-pins that action, and the actions it uses through `$/`, the same way. Keep all pins of one
-repository on the same release.
+pins that action the same way. Its own `$/` uses (python-setup, node-setup and gradle-setup run
+`$/actions/job-env`) are expected to resolve to the same commit, but that case has not yet been
+run on CI. Keep all pins of one repository on the same release.
 
 `codeql-fix-prs.yml` checks out `scripts/` from `job.workflow_repository` at `job.workflow_sha`,
 the commit of the pinned workflow, using the caller's `GITHUB_TOKEN`. That only works because this
@@ -381,9 +382,12 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
 - **Home Assistant:** `hacs.json` with `"zip_release": true` and `"filename": "<domain>.zip"`.
   `ha-package` zips `custom_components/<domain>` with the version in `manifest.json` and uploads it
   as `release-ha-zip`. The repository's `manifest.json` keeps a placeholder version.
-- **npm:** `npm version "$VERSION" --no-git-tag-version` before building.
-- **Python:** write `$VERSION` into the build's `pyproject.toml` (the template's `sed`), or set
-  `SETUPTOOLS_SCM_PRETEND_VERSION` if the project uses setuptools-scm.
+- **npm:** `npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts`
+  before building (no lifecycle scripts, and no failure when `package.json` already holds that
+  version).
+- **Python:** the template rewrites the static `version = "..."` line of `[project]` in the build's
+  `pyproject.toml` and fails with an error when there is none (for example `dynamic = ["version"]`).
+  With setuptools-scm, set `SETUPTOOLS_SCM_PRETEND_VERSION` instead.
 - **Android:** `versionCode = major * 1000000 + minor * 1000 + patch` (minor and patch stay below
   1000), never the run number, which restarts when a workflow is renamed. When migrating, choose
   `initial-version` so the first code is above every code already published. In
@@ -415,7 +419,9 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
 
 - **Dependabot** (`templates/dependabot/`): the project's ecosystem and `github-actions`, weekly,
   grouped, a 7-day cooldown (security updates are not delayed), commit prefix `fix(deps)` (a patch
-  release). The `github-actions` ecosystem also upgrades the pinned shreyasajj/ci release.
+  release). The `github-actions` ecosystem also upgrades the pinned shreyasajj/ci release; those
+  updates are excluded from the cooldown (`cooldown.exclude: ["shreyasajj/ci*"]`), so a fix made
+  here is proposed, and auto-merged once CI passes, right away.
 - **Auto-merge** (`automerge.yml` -> `dependabot-automerge.yml`): on every pull request opened by
   Dependabot from this repository, for every update type including majors, it enables
   `gh pr merge --auto --squash` with a GitHub App token. GitHub merges once `report / CI passed`
@@ -428,7 +434,8 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
   check, `--auto` would merge at once.
 - **CodeQL:** GitHub's default setup (no workflow file) for Python, JavaScript/TypeScript and GitHub
   Actions. Kotlin/Android needs the advanced setup (`templates/callers/codeql.yml` ->
-  `codeql.yml`), with default setup turned off. CodeQL 2.27.6 analyses Kotlin **below 2.4.30**
+  `codeql.yml`), with default setup turned off (`setup_repo.py --codeql advanced`): enabling
+  default setup disables an existing CodeQL workflow and blocks its uploads. CodeQL 2.27.6 analyses Kotlin **below 2.4.30**
   only; a repository on a newer Kotlin fails the java-kotlin analysis until CodeQL catches up.
 - **CodeQL fix pull requests** (`codeql-fix-prs.yml`, daily and on demand): for each open alert it
   asks GitHub's Autofix API for a fix and opens a pull request from `security/codeql-<n>-<sha>`, or an
@@ -470,7 +477,7 @@ owner's account solves this for every repository. Create it once:
 ## scripts/setup_repo.py
 
 ```
-python3 scripts/setup_repo.py OWNER/REPO [--apply] [--private]
+python3 scripts/setup_repo.py OWNER/REPO [--apply] [--private] [--codeql default|advanced]
 ```
 
 Run it from a clone of this repository with `gh` logged in as the repository's owner. Without
@@ -484,8 +491,13 @@ repository's visibility and default branch, and its rulesets. With `--apply` it 
 3. `CI_APP_ID` and `CI_APP_PRIVATE_KEY` as Actions and Dependabot secrets, values from the
    environment variables `CI_APP_ID` and `CI_APP_PRIVATE_KEY_FILE` (the path of the key file),
    passed on stdin and never printed; an unset variable skips its secret with a warning;
-4. (public) CodeQL default setup; if GitHub refuses (an advanced CodeQL workflow, or no supported
-   language) it warns and carries on.
+4. (public) CodeQL default setup: turned on with `--codeql default` (the default), turned off
+   with `--codeql advanced` for repositories that run the CodeQL workflow (`codeql.yml`). GitHub's
+   docs say that turning default setup on disables an existing CodeQL workflow and blocks its
+   uploads, so a repository with `codeql.yml` must use `advanced`, also on every later run of the
+   script. If GitHub refuses the change (403: archived or no Advanced Security; 409: another
+   default setup change is being validated; 422: the repository is not in the required state, for
+   example no language default setup supports), it warns and carries on.
 
 It stops at the first other failure. Visibility comes from the repository; `--private` only
 confirms it and exits with an error on a public repository. It prints a warning for every other
@@ -501,7 +513,9 @@ active ruleset on the default branch, with its required checks and the exact
    replace: old release scripts, re-dispatch workarounds, older auto-merge designs).
 3. Once the new CI is green on that pull request, delete the old ruleset with the command from the
    warning, then merge.
-4. Check the first release on the default branch: the version continues from `initial-version`,
+4. Kotlin/Android repositories (and any other that uses `codeql.yml`) run the script with
+   `--codeql advanced`, every time it is run for them.
+5. Check the first release on the default branch: the version continues from `initial-version`,
    and for Android the `versionCode` must be above the highest one already published.
 
 ## Private repositories

@@ -88,13 +88,19 @@ jobs:
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
+          for name in SIGNING_KEYSTORE_BASE64 SIGNING_STORE_PASSWORD SIGNING_KEY_ALIAS SIGNING_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The secret $name is empty or not set."
+              exit 1
+            fi
+          done
           IFS=. read -r major minor patch <<< "$VERSION"
           export VERSION_NAME="$VERSION"
           export VERSION_CODE=$((major * 1000000 + minor * 1000 + patch))
           export SIGNING_STORE_FILE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$SIGNING_STORE_FILE"' EXIT
           base64 -d <<< "$SIGNING_KEYSTORE_BASE64" > "$SIGNING_STORE_FILE"
           ./gradlew assembleRelease
-          rm -f "$SIGNING_STORE_FILE"
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
