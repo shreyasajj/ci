@@ -2,19 +2,30 @@
 
 JaCoCo names a source file only by its package and file name (`example` + `Text.kt`), so
 ReportGenerator, which looks it up under the workspace, reports it as `Text.kt`. This finds each
-file under the Gradle module the report belongs to (the directory holding its `build`
-directory) and writes the path relative to the workspace into the report, which ReportGenerator
-then resolves. Files that can't be found, or are found more than once outside `src/main`, keep
-their name. Other files, such as Cobertura or LCOV, are left alone.
+file in the Gradle build the report belongs to and writes the path relative to the workspace into
+the report, which ReportGenerator then resolves.
+
+The search covers the Gradle root (the nearest directory above the report, within the workspace,
+that holds settings.gradle(.kts)), so aggregated reports of a separate subproject resolve too.
+A file is matched by `<package dir>/<file name>`; failing that, by its file name alone under a
+`src/` directory (Kotlin may omit the common root package directory). Among several matches,
+those in the report's own module win, then those under `src/main/`. Files that stay unresolved or
+ambiguous keep their name and get a `::warning::`. Other files, such as Cobertura or LCOV, are
+left alone.
 """
 
 import argparse
 import os
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 
-SKIPPED_DIRS = {"build", ".gradle", ".git", "node_modules"}
+SKIPPED_DIRS = {".gradle", ".git", "node_modules"}
+GRADLE_FILES = ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
+SETTINGS_FILES = ("settings.gradle", "settings.gradle.kts")
+
+_INDEX_CACHE: dict[tuple[str, str], dict[str, list[str]]] = {}
 
 
 def module_dir(report: Path) -> Path:
@@ -26,29 +37,78 @@ def module_dir(report: Path) -> Path:
     return report.parent
 
 
-def index_sources(module: Path) -> dict[str, list[str]]:
-    """Map each file name under module to its paths, skipping build output."""
-    index: dict[str, list[str]] = {}
-    for current, dirs, files in os.walk(module):
-        dirs[:] = sorted(d for d in dirs if d not in SKIPPED_DIRS)
-        for name in files:
-            index.setdefault(name, []).append(os.path.join(current, name))
-    return index
+def _inside(path: str, base: str) -> bool:
+    return os.path.commonpath([path, base]) == base
 
 
-def find_source(index: dict[str, list[str]], package: str, name: str) -> str | None:
+def gradle_root(module: str, workspace: str) -> str:
+    """Return the nearest directory from module up to the workspace holding settings.gradle(.kts).
+
+    Without one (or outside the workspace) the module itself is the root.
+    """
+    if not _inside(module, workspace):
+        return module
+    current = module
+    while True:
+        if any(os.path.isfile(os.path.join(current, name)) for name in SETTINGS_FILES):
+            return current
+        if current == workspace:
+            return module
+        current = os.path.dirname(current)
+
+
+def _is_build_output(parent: str, name: str, module: str) -> bool:
+    if name != "build":
+        return False
+    return parent == module or any(os.path.isfile(os.path.join(parent, f)) for f in GRADLE_FILES)
+
+
+def index_sources(root: str, module: str) -> dict[str, list[str]]:
+    """Map each file name under root to its paths, skipping Gradle build output. Cached."""
+    key = (root, module)
+    if key not in _INDEX_CACHE:
+        index: dict[str, list[str]] = {}
+        for current, dirs, files in os.walk(root):
+            dirs[:] = sorted(
+                d for d in dirs if d not in SKIPPED_DIRS and not _is_build_output(current, d, module)
+            )
+            for name in files:
+                index.setdefault(name, []).append(os.path.join(current, name))
+        _INDEX_CACHE[key] = index
+    return _INDEX_CACHE[key]
+
+
+def _prefer(matches: list[str], keep: Callable[[str], bool]) -> list[str]:
+    return [path for path in matches if keep(path)] or matches
+
+
+def find_source(index: dict[str, list[str]], package: str, name: str, module: str) -> str | None:
+    """Return the one path for package/name, or None when there is none or no single best one."""
+    candidates = index.get(name, [])
     suffix = f"/{package}/{name}" if package else f"/{name}"
-    matches = [path for path in index.get(name, []) if Path(path).as_posix().endswith(suffix)]
+    matches = [path for path in candidates if Path(path).as_posix().endswith(suffix)]
+    if not matches:
+        matches = [path for path in candidates if "/src/" in Path(path).as_posix()]
     if len(matches) > 1:
-        matches = [path for path in matches if "/src/main/" in Path(path).as_posix()]
+        matches = _prefer(matches, lambda path: _inside(path, module))
+    if len(matches) > 1:
+        matches = _prefer(matches, lambda path: "/src/main/" in Path(path).as_posix())
     return matches[0] if len(matches) == 1 else None
 
 
 def shown_path(path: str, workspace: str) -> str:
-    absolute = os.path.abspath(path)
-    if os.path.commonpath([absolute, workspace]) == workspace:
-        return Path(os.path.relpath(absolute, workspace)).as_posix()
-    return Path(absolute).as_posix()
+    if _inside(path, workspace):
+        return Path(os.path.relpath(path, workspace)).as_posix()
+    return Path(path).as_posix()
+
+
+def is_jacoco(report: Path) -> bool:
+    """Tell from the root element alone whether report is a JaCoCo XML report."""
+    try:
+        _, element = next(ET.iterparse(report, events=("start",)))
+    except (ET.ParseError, UnicodeDecodeError, StopIteration):
+        return False
+    return element.tag == "report" and element.get("name") is not None
 
 
 def rewrite(report: Path, target: Path, workspace: Path) -> int:
@@ -56,17 +116,15 @@ def rewrite(report: Path, target: Path, workspace: Path) -> int:
 
     Nothing is written when report is not a JaCoCo XML report.
     """
-    try:
-        tree = ET.parse(report)
-    except (ET.ParseError, UnicodeDecodeError):
+    if not is_jacoco(report):
         return 0
-    root = tree.getroot()
-    if root.tag != "report" or root.get("name") is None:
-        return 0
-    index = index_sources(module_dir(Path(os.path.abspath(report))))
+    tree = ET.parse(report)
     base = os.path.abspath(workspace)
+    module = str(module_dir(Path(os.path.abspath(report))))
+    index = index_sources(gradle_root(module, base), module)
     resolved = 0
-    for package in root.iter("package"):
+    warned: set[tuple[str, str]] = set()
+    for package in tree.getroot().iter("package"):
         package_name = package.get("name", "")
         targets = [(c, "sourcefilename") for c in package.findall("class")]
         targets += [(s, "name") for s in package.findall("sourcefile")]
@@ -74,10 +132,14 @@ def rewrite(report: Path, target: Path, workspace: Path) -> int:
             name = element.get(attribute)
             if name is None:
                 continue
-            found = find_source(index, package_name, name)
+            found = find_source(index, package_name, name, module)
             if found is not None:
                 element.set(attribute, shown_path(found, base))
                 resolved += 1
+            elif (package_name, name) not in warned:
+                warned.add((package_name, name))
+                shown = f"{package_name}/{name}" if package_name else name
+                print(f"::warning::{report}: source file {shown} not found or ambiguous; it stays {name}")
     tree.write(target, encoding="UTF-8", xml_declaration=True)
     return resolved
 

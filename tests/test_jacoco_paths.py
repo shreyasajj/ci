@@ -3,8 +3,9 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import jacoco_paths
 import pytest
-from jacoco_paths import main, module_dir, rewrite
+from jacoco_paths import gradle_root, index_sources, is_jacoco, main, module_dir, rewrite
 
 REPORT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">
@@ -22,6 +23,13 @@ REPORT = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   </package>
 </report>
 """
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    jacoco_paths._INDEX_CACHE.clear()
+    yield
+    jacoco_paths._INDEX_CACHE.clear()
 
 
 def touch(path: Path) -> Path:
@@ -103,6 +111,7 @@ def test_rewrite_leaves_unresolvable_ambiguity(project):
     assert rewrite(report, report, workspace) == 4
     assert names(report)[1][2] == "examples/gradle/src/main/java/Main.java"
     (module / "src/main/java/Main.java").unlink()
+    jacoco_paths._INDEX_CACHE.clear()
     report.write_text(REPORT)
     assert rewrite(report, report, workspace) == 2
     assert names(report)[1][2] == "Main.java"
@@ -156,3 +165,107 @@ def test_runs_as_a_script(project, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         runpy.run_path(str(script), run_name="__main__")
     assert exc.value.code == 0
+
+
+KOTLIN = """<report name="app">
+  <package name="org/acme/text">
+    <class name="org/acme/text/TextKt" sourcefilename="Text.kt"/>
+    <sourcefile name="Text.kt"/>
+  </package>
+</report>
+"""
+
+
+def test_kotlin_without_the_root_package_directory_matches_by_file_name(tmp_path):
+    touch(tmp_path / "app/src/main/kotlin/text/Text.kt")
+    touch(tmp_path / "app/docs/Text.kt")
+    report = tmp_path / "app/build/reports/kover/report.xml"
+    report.parent.mkdir(parents=True)
+    report.write_text(KOTLIN)
+    assert rewrite(report, report, tmp_path) == 2
+    assert names(report)[1] == ["app/src/main/kotlin/text/Text.kt"]
+
+
+def test_aggregated_report_resolves_across_the_gradle_root(tmp_path):
+    root = tmp_path / "proj"
+    touch(root / "settings.gradle.kts")
+    touch(root / "app/build.gradle.kts")
+    touch(root / "app/src/main/kotlin/example/Text.kt")
+    touch(root / "app/build/tmp/example/Text.kt")
+    report = root / "coverage/build/reports/jacoco/testCodeCoverageReport/report.xml"
+    report.parent.mkdir(parents=True)
+    report.write_text(REPORT)
+    assert rewrite(report, report, tmp_path) == 2
+    assert names(report)[1][0] == "proj/app/src/main/kotlin/example/Text.kt"
+
+
+def test_own_module_wins_over_other_modules(tmp_path):
+    touch(tmp_path / "settings.gradle")
+    for module in ("a", "b"):
+        touch(tmp_path / module / "build.gradle")
+        touch(tmp_path / module / "src/main/kotlin/example/Text.kt")
+    report = tmp_path / "b/build/reports/jacoco/test/r.xml"
+    report.parent.mkdir(parents=True)
+    report.write_text(REPORT)
+    assert rewrite(report, report, tmp_path) == 2
+    assert names(report)[1][0] == "b/src/main/kotlin/example/Text.kt"
+
+
+def test_unresolved_files_are_warned_about_once(project, capsys):
+    workspace, report = project
+    rewrite(report, report, workspace)
+    out = capsys.readouterr().out
+    assert out.count("::warning::") == 1
+    assert "source file example/Gone.kt not found or ambiguous" in out
+
+
+def test_ambiguous_default_package_warning_names_the_file(project, capsys):
+    workspace, report = project
+    module = report.parents[4]
+    (module / "src/main/java/Main.java").unlink()
+    touch(module / "src/a/java/Main.java")
+    touch(module / "src/b/java/Main.java")
+    rewrite(report, report, workspace)
+    assert "source file Main.java not found or ambiguous; it stays Main.java" in capsys.readouterr().out
+
+
+def test_only_gradle_build_output_is_pruned(tmp_path):
+    touch(tmp_path / "build.gradle.kts")
+    touch(tmp_path / "src/main/kotlin/build/Tool.kt")
+    touch(tmp_path / "lib/build.gradle")
+    touch(tmp_path / "lib/build/Generated.kt")
+    touch(tmp_path / "build/Out.kt")
+    touch(tmp_path / "docs/build/Page.kt")
+    index = index_sources(str(tmp_path), str(tmp_path / "other"))
+    assert sorted(index) == ["Page.kt", "Tool.kt", "build.gradle", "build.gradle.kts"]
+
+
+def test_module_build_dir_is_pruned_without_gradle_files(tmp_path):
+    touch(tmp_path / "m/build/Out.kt")
+    touch(tmp_path / "m/src/In.kt")
+    assert sorted(index_sources(str(tmp_path), str(tmp_path / "m"))) == ["In.kt"]
+
+
+def test_index_is_cached_per_root(tmp_path):
+    touch(tmp_path / "A.kt")
+    first = index_sources(str(tmp_path), str(tmp_path))
+    touch(tmp_path / "B.kt")
+    assert index_sources(str(tmp_path), str(tmp_path)) is first
+
+
+def test_gradle_root(tmp_path):
+    touch(tmp_path / "proj/settings.gradle")
+    module = str(tmp_path / "proj/app")
+    assert gradle_root(module, str(tmp_path)) == str(tmp_path / "proj")
+    assert gradle_root(str(tmp_path / "plain/app"), str(tmp_path)) == str(tmp_path / "plain/app")
+    assert gradle_root(module, str(tmp_path / "proj/app")) == module
+    assert gradle_root(module, str(tmp_path / "elsewhere")) == module
+
+
+def test_is_jacoco_reads_only_the_root(tmp_path):
+    report = tmp_path / "r.xml"
+    report.write_text('<report name="x"><broken')
+    assert is_jacoco(report)
+    binary = tmp_path / "b.xml"
+    binary.write_bytes(b'<?xml version="1.0" encoding="utf-8"?><a>\xff\xfe</a>')
+    assert not is_jacoco(binary)

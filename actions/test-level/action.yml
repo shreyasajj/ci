@@ -23,7 +23,7 @@ inputs:
       lcov or cobertura reporter. Dotfiles such as .coverage are not collected, so convert them
       to XML first. Write only coverage files to CI_COVERAGE_DIR: any other file the globs
       collect fails the report. JaCoCo and Kover XML reports get their source paths resolved
-      under their Gradle module (scripts/jacoco_paths.py).
+      in their Gradle build (scripts/jacoco_paths.py).
     default: |
       $CI_COVERAGE_DIR/**/*.xml
       $CI_COVERAGE_DIR/**/*.info
@@ -103,10 +103,15 @@ runs:
                     continue
                 seen.add(real)
                 name = f"{len(seen)}-{os.path.basename(path)}"
-                shutil.copyfile(path, os.path.join(out, target, name))
+                copy = os.path.join(out, target, name)
+                shutil.copyfile(path, copy)
                 if target == "coverage":
                     # JaCoCo and Kover name files by package only; point them at the sources.
-                    rewrite(path, os.path.join(out, target, name), os.environ["GITHUB_WORKSPACE"])
+                    try:
+                        rewrite(path, copy, os.environ["GITHUB_WORKSPACE"])
+                    except Exception as error:
+                        shutil.copyfile(path, copy)
+                        print(f"::warning::could not resolve the source paths of {path}: {error}")
 
         if chdir_ok:
             keep(os.environ["INPUT_RESULTS"], "tests")
