@@ -6,5 +6,5 @@ __pycache__/
 .coverage
 coverage.xml
 node_modules/
-.gradle/
-build/
+examples/gradle/.gradle/
+examples/gradle/build/

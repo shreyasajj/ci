@@ -15,8 +15,9 @@ on:
         default: "21"
       android-sdk-packages:
         description: >-
-          Space separated Android SDK packages for sdkmanager, such as "platforms;android-36
-          build-tools;36.0.0". When set, every job sets up the Android SDK and installs them.
+          Space or newline separated Android SDK packages for sdkmanager, such as
+          "platforms;android-36 build-tools;36.0.0". When set, every job sets up the Android SDK and
+          installs them. platform-tools is not added for you; list it if the build needs it.
         type: string
         default: ""
       apt-packages:
@@ -34,9 +35,10 @@ on:
       unit:
         description: >-
           Gradle tasks of the unit tests, run as `./gradlew <tasks> --continue`. Test results are
-          collected from **/build/test-results/**/*.xml and coverage from
-          **/build/reports/jacoco/**/*.xml and **/build/reports/kover/report.xml, so include the
-          JaCoCo or Kover XML report task. Empty means no unit tests.
+          collected from **/build/test-results/**/*.xml and coverage from the `coverage` globs, so
+          include the JaCoCo, Kover or Android XML report task. A failed level may have no coverage
+          (Gradle skips a report task whose tests failed); the report marks it incomplete. Empty
+          means no unit tests.
         type: string
         default: ""
       component:
@@ -51,6 +53,15 @@ on:
           integration tests.
         type: string
         default: ""
+      coverage:
+        description: >-
+          Newline list of globs, relative to working-directory, of the coverage XML files each level
+          keeps (JaCoCo, Kover or Android Gradle plugin reports).
+        type: string
+        default: |
+          **/build/reports/jacoco/**/*.xml
+          **/build/reports/kover/report*.xml
+          **/build/reports/coverage/test/**/report.xml
       lint:
         description: "One `name: command` per line for run-checks."
         type: string
@@ -69,9 +80,6 @@ permissions: {}
 
 env:
   GRADLE_RESULTS_GLOB: "**/build/test-results/**/*.xml"
-  GRADLE_COVERAGE_GLOBS: |
-    **/build/reports/jacoco/**/*.xml
-    **/build/reports/kover/report.xml
 
 jobs:
   lint:
@@ -131,7 +139,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           command: ./gradlew ${{ inputs.unit }} --continue
           results: ${{ env.GRADLE_RESULTS_GLOB }}
-          coverage: ${{ env.GRADLE_COVERAGE_GLOBS }}
+          coverage: ${{ inputs.coverage }}
 
   component:
     if: inputs.component != ''
@@ -162,7 +170,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           command: ./gradlew ${{ inputs.component }} --continue
           results: ${{ env.GRADLE_RESULTS_GLOB }}
-          coverage: ${{ env.GRADLE_COVERAGE_GLOBS }}
+          coverage: ${{ inputs.coverage }}
 
   integration:
     if: inputs.integration != ''
@@ -193,7 +201,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           command: ./gradlew ${{ inputs.integration }} --continue
           results: ${{ env.GRADLE_RESULTS_GLOB }}
-          coverage: ${{ env.GRADLE_COVERAGE_GLOBS }}
+          coverage: ${{ inputs.coverage }}
 
   dependency-review:
     if: github.event_name == 'pull_request' && inputs.dependency-review
