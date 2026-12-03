@@ -61,3 +61,34 @@ def test_runtime_check_uses_gh(monkeypatch, tmp_path):
     f.write_text(f"- uses: actions/checkout@{SHA} # v7.0.1\n")
     problems = check_pins.check_files([f], online=True)
     assert len(problems) == 1 and "node20" in problems[0]
+
+
+def _violations(tmp_path, text):
+    f = tmp_path / "w.yml"
+    f.write_text(text)
+    return check_pins.check_files([f])
+
+
+def test_unparseable_uses_flagged(tmp_path):
+    assert _violations(tmp_path, "- uses: ${{ matrix.a }}\n")
+    assert _violations(tmp_path, "- uses: o/r@v1 extra\n")
+    assert _violations(tmp_path, "- {uses: o/r@v1}\n")
+    assert _violations(tmp_path, "- uses:\n")
+
+
+def test_uses_in_run_block_skipped(tmp_path):
+    text = "steps:\n  - run: |\n      echo\n      uses: a/b@v1\n  - uses: ./x\n"
+    assert _violations(tmp_path, text) == []
+
+
+def test_uses_in_description_block_skipped(tmp_path):
+    text = "description: >-\n  uses: a/b@v1\nruns:\n  using: composite\n"
+    assert _violations(tmp_path, text) == []
+    # a sibling key after the block is still scanned
+    text = "- run: |\n    x\n  uses: a/b@v1\n"
+    assert len(_violations(tmp_path, text)) == 1
+
+
+def test_missing_file_reported(tmp_path):
+    problems = check_pins.check_files([tmp_path / "nope.yml"])
+    assert len(problems) == 1 and "cannot read" in problems[0]

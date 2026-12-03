@@ -13,14 +13,38 @@ COMMENT_RE = re.compile(r"^#\s*(?:v?\d|(?:main|master)\s+\d{4}-\d{2}-\d{2})")
 ALLOWED_RUNTIMES = {"node24", "composite", "docker"}
 
 
+LOOSE_USES_RE = re.compile(r"(?:^\s*(?:-\s+)?|[{,]\s*)uses\s*:\s*(.*)$")
+BLOCK_HEADER_RE = re.compile(r"(?:^|[:\s-])[|>][+-]?\d?[+-]?\s*(?:#.*)?$")
+
+
 def find_uses(text: str) -> list[tuple[int, str, str]]:
-    """Return (line number, ref, trailing comment) for every `uses:` line."""
+    """Return (line number, ref, trailing comment) for every `uses:` line.
+
+    Lines inside block scalars (`run: |`, `description: >`) are skipped. A line with a
+    `uses:` key that does not parse cleanly is returned with its raw value as the ref, so
+    check_ref rejects it instead of it passing silently.
+    """
     found = []
+    block_indent: int | None = None
     for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        if block_indent is not None:
+            if indent > block_indent:
+                continue
+            block_indent = None
+        if BLOCK_HEADER_RE.search(line) and not line.lstrip().startswith("#"):
+            block_indent = indent + (2 if line.lstrip().startswith("- ") else 0)
         match = USES_RE.match(line)
         if match:
             ref = next(g for g in match.groups()[:3] if g is not None)
             found.append((number, ref, (match.group(4) or "").strip()))
+            continue
+        loose = LOOSE_USES_RE.search(line)
+        if loose:
+            raw = loose.group(1).split(" #")[0].strip().rstrip("},").strip()
+            found.append((number, raw or "<empty>", ""))
     return found
 
 
@@ -79,7 +103,12 @@ def check_files(paths: list[Path], online: bool = False) -> list[str]:
     problems = []
     cache: dict[str, str] = {}
     for path in paths:
-        for number, ref, comment in find_uses(path.read_text()):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as err:
+            problems.append(f"{path}:0: cannot read file: {err}")
+            continue
+        for number, ref, comment in find_uses(text):
             message = check_ref(ref, comment)
             if message:
                 problems.append(f"{path}:{number}: {message}")
