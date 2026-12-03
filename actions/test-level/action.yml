@@ -8,14 +8,24 @@ inputs:
     description: Shell command that runs the tests. It sees CI_RESULTS_DIR and CI_COVERAGE_DIR.
     required: true
   id:
-    description: Distinguishes several runs of one level. Empty means the calling job's id.
+    description: >-
+      Distinguishes several runs of one level. Empty means the calling job's id.
+      Matrix legs must pass a distinct id. Characters not allowed in artifact names become -.
     default: ""
   results:
     description: Glob of JUnit files to keep; environment variables are expanded.
     default: $CI_RESULTS_DIR/**/*.xml
   coverage:
-    description: Glob of coverage files to keep; environment variables are expanded.
-    default: $CI_COVERAGE_DIR/**/*
+    description: >-
+      Newline list of globs of coverage files to keep; environment variables are expanded.
+      The default collects only formats ReportGenerator reads. Dotfiles such as .coverage are
+      not collected, so convert them to XML first. Write only coverage files to CI_COVERAGE_DIR.
+    default: |
+      $CI_COVERAGE_DIR/**/*.xml
+      $CI_COVERAGE_DIR/**/*.info
+      $CI_COVERAGE_DIR/**/lcov*
+      $CI_COVERAGE_DIR/**/coverage-final.json
+      $CI_COVERAGE_DIR/**/*.json
   working-directory:
     description: Directory the command runs in and the globs are relative to.
     default: "."
@@ -42,7 +52,7 @@ runs:
           unit|component|integration) ;;
           *) echo "::error::level must be unit, component or integration, got '$INPUT_LEVEL'"; exit 2 ;;
         esac
-        id="${INPUT_ID:-$JOB_ID}"
+        id="$(printf %s "${INPUT_ID:-$JOB_ID}" | tr -c 'A-Za-z0-9._-' -)"
         out="$RUNNER_TEMP/ci-out-$INPUT_LEVEL-$id"
         rm -rf "$out"
         mkdir -p "$out/tests" "$out/coverage" "$out/raw-results" "$out/raw-coverage"
@@ -52,7 +62,7 @@ runs:
         echo "id=$id" >> "$GITHUB_OUTPUT"
 
         set +e
-        (cd "$INPUT_CWD" && bash -c "$INPUT_COMMAND")
+        (cd "$INPUT_CWD" && bash -eo pipefail -c "$INPUT_COMMAND")
         status=$?
         set -e
 
@@ -64,11 +74,20 @@ runs:
         import shutil
 
         out = os.environ["OUT"]
-        os.chdir(os.environ["INPUT_CWD"])
+        try:
+            os.chdir(os.environ["INPUT_CWD"])
+            chdir_ok = True
+        except OSError as error:
+            print(f"::error::working-directory is not usable: {error}")
+            chdir_ok = False
 
-        def keep(pattern, target):
+        def keep(patterns, target):
             seen = set()
-            for path in sorted(glob.glob(os.path.expandvars(pattern), recursive=True)):
+            found = set()
+            for pattern in patterns.splitlines():
+                if pattern.strip():
+                    found.update(glob.glob(os.path.expandvars(pattern.strip()), recursive=True))
+            for path in sorted(found):
                 if not os.path.isfile(path):
                     continue
                 real = os.path.realpath(path)
@@ -78,13 +97,14 @@ runs:
                 name = f"{len(seen)}-{os.path.basename(path)}"
                 shutil.copyfile(path, os.path.join(out, target, name))
 
-        keep(os.environ["INPUT_RESULTS"], "tests")
-        keep(os.environ["INPUT_COVERAGE"], "coverage")
+        if chdir_ok:
+            keep(os.environ["INPUT_RESULTS"], "tests")
+            keep(os.environ["INPUT_COVERAGE"], "coverage")
         expected = [line.strip() for line in os.environ["INPUT_EXPECTED"].splitlines() if line.strip()]
         outcome = {
             "level": os.environ["INPUT_LEVEL"],
             "id": os.environ["ID"],
-            "outcome": "success" if os.environ["STATUS"] == "0" else "failure",
+            "outcome": "success" if chdir_ok and os.environ["STATUS"] == "0" else "failure",
             "expected": expected,
         }
         with open(os.path.join(out, "tests", "outcome.json"), "w", encoding="utf-8") as handle:

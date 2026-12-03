@@ -27,7 +27,7 @@ runs:
 
     - name: Merge unit coverage
       if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/**') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/ci-coverage-unit-*/**
         sourcedirs: ${{ github.workspace }}
@@ -36,7 +36,7 @@ runs:
 
     - name: Merge component coverage
       if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/**') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/ci-coverage-component-*/**
         sourcedirs: ${{ github.workspace }}
@@ -45,7 +45,7 @@ runs:
 
     - name: Merge integration coverage
       if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/**') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/ci-coverage-integration-*/**
         sourcedirs: ${{ github.workspace }}
@@ -54,7 +54,7 @@ runs:
 
     - name: Merge combined coverage
       if: hashFiles('.ci-report/coverage-in/**') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
         reports: .ci-report/coverage-in/**
         sourcedirs: ${{ github.workspace }}
