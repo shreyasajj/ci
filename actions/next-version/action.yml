@@ -1,0 +1,45 @@
+name: Next version
+description: >-
+  Compute the next release version and its notes from the commits since the latest vX.Y.Z tag
+  reachable from HEAD. Needs a full clone (actions/checkout with fetch-depth 0). The outputs are
+  also printed in the job log.
+inputs:
+  initial-version:
+    description: Version of the first release, when no vX.Y.Z tag exists yet (MAJOR.MINOR.PATCH).
+    default: "0.1.0"
+outputs:
+  release:
+    description: '"true" when there are commits since the latest tag, else "false".'
+    value: ${{ steps.next.outputs.release }}
+  version:
+    description: The next version (MAJOR.MINOR.PATCH); empty when release is "false".
+    value: ${{ steps.next.outputs.version }}
+  tag:
+    description: The next tag (vMAJOR.MINOR.PATCH); empty when release is "false".
+    value: ${{ steps.next.outputs.tag }}
+  notes:
+    description: Release notes in Markdown, grouped by commit type; empty when release is "false".
+    value: ${{ steps.next.outputs.notes }}
+runs:
+  using: composite
+  steps:
+    - name: Compute the next version
+      id: next
+      shell: bash
+      env:
+        INITIAL_VERSION: ${{ inputs.initial-version }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/next_version.py" --initial-version "$INITIAL_VERSION"
+
+    # The notes are commit subjects: workflow commands are switched off while they are printed.
+    - name: Show the next version
+      shell: bash
+      env:
+        RELEASE: ${{ steps.next.outputs.release }}
+        VERSION: ${{ steps.next.outputs.version }}
+        TAG: ${{ steps.next.outputs.tag }}
+        NOTES: ${{ steps.next.outputs.notes }}
+      run: |
+        token="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+        echo "::stop-commands::$token"
+        printf 'release=%s\nversion=%s\ntag=%s\nnotes:\n%s\n' "$RELEASE" "$VERSION" "$TAG" "$NOTES"
+        echo "::$token::"

@@ -1,0 +1,46 @@
+name: Publish
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to release (MAJOR.MINOR.PATCH), from next-version.yml.
+        type: string
+        required: true
+      tag:
+        description: Tag to create (v<version>), from next-version.yml.
+        type: string
+        required: true
+      notes:
+        description: Release notes in Markdown, from next-version.yml.
+        type: string
+        required: true
+      files:
+        description: >-
+          Newline list of globs of the files to attach. The run's release-* artifacts are
+          downloaded into release/, one directory each. A glob that matches nothing is skipped.
+        type: string
+        default: release/**/*
+      move-major-tag:
+        description: Also move the tag v<major> to the released commit.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release
+        uses: $/actions/publish-release
+        with:
+          version: ${{ inputs.version }}
+          tag: ${{ inputs.tag }}
+          notes: ${{ inputs.notes }}
+          files: ${{ inputs.files }}
+          move-major-tag: ${{ inputs.move-major-tag }}

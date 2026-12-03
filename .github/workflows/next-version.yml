@@ -1,0 +1,49 @@
+name: Next version
+
+on:
+  workflow_call:
+    inputs:
+      initial-version:
+        description: Version of the first release, when no vX.Y.Z tag exists yet (MAJOR.MINOR.PATCH).
+        type: string
+        default: "0.1.0"
+    outputs:
+      release:
+        description: '"true" when there are commits since the latest tag, else "false".'
+        value: ${{ jobs.version.outputs.release }}
+      version:
+        description: The next version (MAJOR.MINOR.PATCH).
+        value: ${{ jobs.version.outputs.version }}
+      tag:
+        description: The next tag (vMAJOR.MINOR.PATCH).
+        value: ${{ jobs.version.outputs.tag }}
+      notes:
+        description: Release notes in Markdown, grouped by commit type.
+        value: ${{ jobs.version.outputs.notes }}
+
+permissions: {}
+
+jobs:
+  version:
+    name: Next version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      notes: ${{ steps.next.outputs.notes }}
+    steps:
+      - name: Check out with full history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Next version
+        id: next
+        uses: $/actions/next-version
+        with:
+          initial-version: ${{ inputs.initial-version }}
