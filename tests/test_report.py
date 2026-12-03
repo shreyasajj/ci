@@ -113,6 +113,17 @@ def test_failed_level_fails_report():
     assert "❌ failed" in md
 
 
+def test_failed_level_marks_its_coverage_incomplete():
+    bad = level(failed=1, cases=[TestCase("suite", "t", "failed", "boom")])
+    md, reasons = run(tests={"unit": bad}, coverage={"unit": cov(covered=8, total=10)}, gates={"unit": 90})
+    assert "| 80.0% (coverage incomplete: level failed) | – | – |" in md
+    assert reasons == ["unit tests failed", "unit line coverage 80.0% is below the 90% gate"]
+    md, _ = run(tests={"unit": bad})
+    assert "| no coverage data (coverage incomplete: level failed) |" in md
+    md, _ = run(coverage={"unit": cov(covered=8, total=10)})
+    assert "incomplete" not in md
+
+
 def test_level_failed_by_note_lists_note():
     md, reasons = run(tests={"unit": level(note="no results: x|y")})
     assert reasons == ["unit tests failed"]

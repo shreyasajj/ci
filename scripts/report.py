@@ -25,6 +25,7 @@ DASH = "–"
 NO_DATA = "no coverage data"
 UNREADABLE = "unreadable coverage data"
 MERGE_FAILED = "⚠️ coverage merge failed or input unusable"
+INCOMPLETE = " (coverage incomplete: level failed)"
 ARTIFACT = re.compile(r"ci-tests-(unit|component|integration)-.+")
 OK_NEEDS = ("success", "skipped")
 
@@ -102,6 +103,8 @@ def _summary_table(
         if not result.ok:
             reasons.append(f"{level} tests failed")
         status = "✅ passed" if result.ok else "❌ failed"
+        # A failed run may have stopped before writing coverage (Gradle skips the report task).
+        incomplete = "" if result.ok else INCOMPLETE
         cov = coverage.get(level)
         counts = f"{result.passed_total} | {result.failed_total} | {result.skipped_total}"
         if level in broken:
@@ -109,14 +112,14 @@ def _summary_table(
             cells = f"{text} | {DASH} | {DASH}"
             reasons.append(reason)
         elif cov is None or total(cov.values()).lines_total == 0:
-            cells = f"{NO_DATA} | {DASH} | {DASH}"
+            cells = f"{NO_DATA}{incomplete} | {DASH} | {DASH}"
             if level in gates:
                 reasons.append(f"{level} has no coverage data")
         else:
             t = total(cov.values())
             cells = " | ".join(
                 (
-                    _pct(t.lines_covered, t.lines_total),
+                    _pct(t.lines_covered, t.lines_total) + incomplete,
                     _pct(t.functions_covered, t.functions_total),
                     _pct(t.branches_covered, t.branches_total),
                 )
