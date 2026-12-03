@@ -11,7 +11,7 @@ from typing import Literal
 
 Version = tuple[int, int, int]
 
-_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
 _SUBJECT = re.compile(r"^(?P<type>[A-Za-z]+)(\([^)]*\))?(?P<bang>!)?:")
 _BREAKING_BODY = re.compile(r"^BREAKING CHANGE:", re.MULTILINE)
 
@@ -84,12 +84,20 @@ def notes(commits: list[Commit]) -> str:
     return "\n\n".join(f"### {t}\n" + "\n".join(lines) for t, lines in sections.items() if lines)
 
 
+class GitError(Exception):
+    """A git command failed; the message carries git's own stderr."""
+
+
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    try:
+        return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError as err:
+        detail = (err.stderr or "").strip() or f"exit status {err.returncode}"
+        raise GitError(f"git {' '.join(args)} failed: {detail}") from err
 
 
-def _read_commits(latest: Version | None) -> list[Commit]:
-    rev = "HEAD" if latest is None else f"v{latest[0]}.{latest[1]}.{latest[2]}..HEAD"
+def _read_commits(latest_tag: str | None) -> list[Commit]:
+    rev = "HEAD" if latest_tag is None else f"{latest_tag}..HEAD"
     raw = _git("log", rev, "--format=%H%x1f%s%x1f%b%x1e")
     commits = []
     for record in raw.split("\x1e"):
@@ -116,6 +124,14 @@ def _write_outputs(values: dict[str, str]) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except GitError as err:
+        print(f"::error::{err}", flush=True)
+        return 1
+
+
+def _main(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--initial-version", default="0.1.0")
     args = parser.parse_args(argv)
@@ -130,9 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    tags = (parse_tag(t) for t in _git("tag", "--merged", "HEAD").split())
-    latest = max((v for v in tags if v), default=None)
-    commits = _read_commits(latest)
+    tagged = [(v, t) for t in _git("tag", "--merged", "HEAD").split() if (v := parse_tag(t))]
+    latest, latest_tag = max(tagged, default=(None, None))
+    commits = _read_commits(latest_tag)
     version = next_version(latest, commits, initial)
     if version is None:
         _write_outputs({"release": "false"})

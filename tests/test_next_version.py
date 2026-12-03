@@ -1,12 +1,10 @@
-import os
+import runpy
 import subprocess
 import sys
-from pathlib import Path
 
+import next_version as nv
 import pytest
 from next_version import Commit, bump, next_version, notes, parse_tag
-
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "next_version.py"
 
 
 def c(subject, body="", sha="abcdef1234567"):
@@ -19,6 +17,7 @@ def test_parse_tag_ignores_prerelease_and_non_semver():
     assert parse_tag("build-12") is None
     assert parse_tag("1.2.3") is None
     assert parse_tag("v1.2") is None
+    assert parse_tag("v١.٢.٣") is None  # non-ASCII digits are not versions
 
 
 @pytest.mark.parametrize(
@@ -78,28 +77,7 @@ def test_notes_sections():
 
 
 def git(repo, *args):
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
-
-
-def test_cli_in_temp_repo(tmp_path):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    git(repo, "init", "-q")
-    git(repo, "config", "user.name", "T")
-    git(repo, "config", "user.email", "t@example.com")
-    git(repo, "config", "commit.gpgsign", "false")
-    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: first")
-    git(repo, "tag", "v1.0.37")
-    git(repo, "commit", "-q", "--allow-empty", "-m", "feat: x")
-    out = tmp_path / "output"
-    env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}
-    subprocess.run([sys.executable, str(SCRIPT)], cwd=repo, env=env, check=True)
-    text = out.read_text()
-    assert "version=1.1.0\n" in text
-    assert "tag=v1.1.0\n" in text
-    assert "release=true\n" in text
-    assert "notes<<" in text
-    assert "- feat: x (" in text
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout
 
 
 def make_repo(tmp_path):
@@ -112,47 +90,147 @@ def make_repo(tmp_path):
     return repo
 
 
-def run_cli(repo, tmp_path, *args):
+def run_cli(repo, tmp_path, monkeypatch, *args):
+    """Run main() in-process inside repo; return (exit code, GITHUB_OUTPUT text)."""
     out = tmp_path / "output"
-    env = {"PATH": os.environ["PATH"], "GITHUB_OUTPUT": str(out)}
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), *args],
-        cwd=repo,
-        env=env,
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    return result, (out.read_text() if out.exists() else "")
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    code = nv.main(list(args))
+    return code, (out.read_text() if out.exists() else "")
 
 
-def test_cli_head_already_tagged_writes_release_false(tmp_path):
+def test_cli_in_temp_repo(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: first")
+    git(repo, "tag", "v1.0.37")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "feat: x")
+    code, text = run_cli(repo, tmp_path, monkeypatch)
+    assert code == 0
+    assert "version=1.1.0\n" in text
+    assert "tag=v1.1.0\n" in text
+    assert "release=true\n" in text
+    assert "notes<<" in text
+    assert "- feat: x (" in text
+    assert "fix: first" not in text
+
+
+def test_cli_head_already_tagged_writes_release_false(tmp_path, monkeypatch):
     repo = make_repo(tmp_path)
     git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
     git(repo, "tag", "v1.0.0")
-    result, text = run_cli(repo, tmp_path)
-    assert result.returncode == 0
+    code, text = run_cli(repo, tmp_path, monkeypatch)
+    assert code == 0
     assert text == "release=false\n"
 
 
-def test_cli_no_tags_uses_initial_version(tmp_path):
+def test_cli_no_tags_uses_initial_version(tmp_path, monkeypatch):
     repo = make_repo(tmp_path)
     git(repo, "commit", "-q", "--allow-empty", "-m", "feat!: a")
-    result, text = run_cli(repo, tmp_path, "--initial-version", "0.3.0")
-    assert result.returncode == 0
+    code, text = run_cli(repo, tmp_path, monkeypatch, "--initial-version", "0.3.0")
+    assert code == 0
     assert "version=0.3.0\n" in text
     assert "tag=v0.3.0\n" in text
     assert "release=true\n" in text
 
 
-def test_cli_refuses_shallow_clone(tmp_path):
+def test_cli_rejects_bad_initial_version(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    with pytest.raises(SystemExit) as info:
+        run_cli(repo, tmp_path, monkeypatch, "--initial-version", "1.0")
+    assert info.value.code == 2
+    assert "MAJOR.MINOR.PATCH" in capsys.readouterr().err
+
+
+def test_cli_refuses_shallow_clone(tmp_path, monkeypatch, capsys):
     repo = make_repo(tmp_path)
     git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
     git(repo, "commit", "-q", "--allow-empty", "-m", "fix: b")
     clone = tmp_path / "clone"
     git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(clone))
-    result, text = run_cli(clone, tmp_path)
-    assert result.returncode != 0
-    assert "::error::" in result.stdout + result.stderr
-    assert "fetch-depth: 0" in result.stdout + result.stderr
+    code, text = run_cli(clone, tmp_path, monkeypatch)
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "::error::" in out and "fetch-depth: 0" in out
     assert text == ""
+
+
+def test_cli_keeps_the_original_tag_string_for_the_log_range(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "feat: before the tag")
+    git(repo, "tag", "v01.2.3")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: after the tag")
+    code, text = run_cli(repo, tmp_path, monkeypatch)
+    assert code == 0
+    assert "version=1.2.4\n" in text
+    assert "fix: after the tag" in text
+    assert "before the tag" not in text
+
+
+def test_cli_prefers_the_highest_tag_reachable_from_head(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
+    git(repo, "tag", "v1.0.0")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: b")
+    git(repo, "tag", "v1.0.1")
+    git(repo, "tag", "v1.0.2-rc1")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "feat: c")
+    code, text = run_cli(repo, tmp_path, monkeypatch)
+    assert code == 0
+    assert "version=1.1.0\n" in text
+    assert "- feat: c (" in text and "fix: b" not in text
+
+
+def test_commit_with_multiline_body_and_breaking_footer(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "chore: first")
+    git(repo, "tag", "v1.0.0")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "chore: drop api", "-m", "BREAKING CHANGE: gone")
+    code, text = run_cli(repo, tmp_path, monkeypatch)
+    assert code == 0
+    assert "version=2.0.0\n" in text
+    assert "### Breaking changes" in text
+
+
+def test_git_failure_surfaces_stderr(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    code, text = run_cli(plain, tmp_path, monkeypatch)
+    assert code == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::git rev-parse --is-shallow-repository failed")
+    assert "not a git repository" in out
+    assert text == ""
+
+
+def test_write_outputs_to_stdout_without_github_output(tmp_path, monkeypatch, capsys):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
+    monkeypatch.chdir(repo)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert nv.main([]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("release=true\nversion=0.1.0\ntag=v0.1.0\nnotes<<EOF_")
+
+
+def test_write_outputs_uses_delimiter_for_multiline_values(tmp_path, monkeypatch):
+    out = tmp_path / "o"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    nv._write_outputs({"a": "x\ny", "b": "z"})
+    lines = out.read_text().split("\n")
+    delim = lines[0].removeprefix("a<<")
+    assert lines[1:4] == ["x", "y", delim] and lines[4] == "b=z"
+
+
+def test_script_entry_point(tmp_path, monkeypatch):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: a")
+    git(repo, "tag", "v1.0.0")
+    out = tmp_path / "output"
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(sys, "argv", ["next_version.py"])
+    with pytest.raises(SystemExit) as info:
+        runpy.run_path(nv.__file__, run_name="__main__")
+    assert info.value.code == 0
+    assert out.read_text() == "release=false\n"
