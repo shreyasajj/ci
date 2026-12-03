@@ -16,7 +16,8 @@ QT_FIXTURES = frozenset({"initTestCase", "cleanupTestCase"})
 NO_RESULTS_FAILED = "no results: the command failed before writing any"
 COMMAND_FAILED = "command failed but no failing test was reported"
 NO_OUTCOME = "no outcome.json: the test step did not finish"
-BAD_NOTES = ("crashed", "no results", "command failed", "no outcome.json")
+INVALID_EXPECTED = "invalid expected list"
+BAD_NOTES = ("crashed", "no results", "command failed", "no outcome.json", INVALID_EXPECTED)
 MAX_DETAIL = 2000
 
 
@@ -159,11 +160,16 @@ def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
             row_for(directory.name).note = NO_OUTCOME
         command_ok = meta.get("outcome") == "success"
         failed_before = len(result.failed)
-        for name in meta.get("expected") or []:
-            if name not in expected:
-                expected.append(name)
-        files = sorted(directory.rglob("*.xml"))
         key = str(meta.get("id") or directory.name)
+        names = meta.get("expected")
+        if names is None:
+            names = []
+        invalid_expected = not (isinstance(names, list) and all(isinstance(n, str) for n in names))
+        if not invalid_expected:
+            for name in names:
+                if name not in expected:
+                    expected.append(name)
+        files = sorted(directory.rglob("*.xml"))
         if not files and not command_ok and not missing:
             row_for(key).note = row_for(key).note or NO_RESULTS_FAILED
         for file in files:
@@ -190,6 +196,8 @@ def load_level(level: str, artifact_dirs: list[Path]) -> LevelResult:
 
         if files and not command_ok and len(result.failed) == failed_before and not missing:
             row_for(key).note = row_for(key).note or COMMAND_FAILED
+        if invalid_expected:  # last, so a command-failure note is never masked
+            row_for(key).note = row_for(key).note or INVALID_EXPECTED
 
     for name in expected:
         if name not in rows:

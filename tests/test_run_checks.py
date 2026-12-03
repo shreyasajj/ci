@@ -1,3 +1,6 @@
+import runpy
+import sys
+
 import pytest
 import run_checks
 from run_checks import Check, CheckResult, parse_checks, render, run_check
@@ -81,3 +84,59 @@ def test_missing_cwd_fails_cleanly(tmp_path, monkeypatch, capsys):
     assert out.count("::group::") == out.count("::endgroup::") == 2
     assert "| a | ❌ failed |" in out and "| b | ❌ failed |" in out
     assert "could not start the check" in out
+
+
+def test_render_failed_check_with_empty_log_still_gets_details(tmp_path):
+    empty = tmp_path / "a.log"
+    empty.write_text("")
+    blank = tmp_path / "b.log"
+    blank.write_text("\n  \n")
+    gone = tmp_path / "missing.log"
+    results = [
+        CheckResult("a", "failure", empty),
+        CheckResult("b", "failure", blank),
+        CheckResult("c", "failure", gone),
+    ]
+    out = render("Lint", results)
+    assert out.count("<details>") == out.count("</details>") == 3
+    for name in "abc":
+        assert f"<details><summary>{name} (no output)</summary>" in out
+    assert out.count("produced no output") == 3
+
+
+def test_render_cuts_long_log_with_note(tmp_path):
+    log = tmp_path / "a.log"
+    log.write_text("".join(f"line {i}\n" for i in range(1, 401)))
+    out = render("Lint", [CheckResult("a", "failure", log)])
+    assert "(400 lines of output)" in out
+    assert "line 300\n" in out and "line 301\n" not in out
+    assert "The first 300 lines; the job log has all 400." in out
+
+
+def test_main_rejects_bad_checks(tmp_path, capsys):
+    code = run_checks.main(["--title", "Lint", "--checks", "no colon here", "--cwd", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert captured.err.startswith("::error::check needs a 'name: command' form")
+    assert captured.out == ""
+
+
+def test_main_appends_to_summary_file(tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier\n")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    code = run_checks.main(["--title", "Lint", "--checks", "ok: true", "--cwd", str(tmp_path)])
+    assert code == 0
+    text = summary.read_text()
+    assert text.startswith("earlier\n## Lint\n")
+    assert "| ok | ✅ passed |" in text
+
+
+def test_script_entry_point_exits_with_main_code(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(
+        sys, "argv", ["run_checks.py", "--title", "T", "--checks", "x: exit 1", "--cwd", str(tmp_path)]
+    )
+    with pytest.raises(SystemExit) as info:
+        runpy.run_path(run_checks.__file__, run_name="__main__")
+    assert info.value.code == 1

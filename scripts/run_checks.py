@@ -97,6 +97,11 @@ def render(title: str, results: list[CheckResult]) -> str:
                 f"<details><summary>{cell(r.name)} ({count} lines of output)</summary>\n\n"
                 f"{code_block(lines)}\n\n</details>\n"
             )
+        else:
+            details.append(
+                f"<details><summary>{cell(r.name)} (no output)</summary>\n\n"
+                "The check produced no output.\n\n</details>\n"
+            )
     out.append("")
     if details:
         out += ["### Output of the failed checks", "", *details]

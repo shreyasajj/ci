@@ -2,7 +2,16 @@ import json
 from pathlib import Path
 
 import pytest
-from junit import JunitError, LevelResult, Row, TestCase, load_level, parse_junit
+from junit import (
+    COMMAND_FAILED,
+    NO_RESULTS_FAILED,
+    JunitError,
+    LevelResult,
+    Row,
+    TestCase,
+    load_level,
+    parse_junit,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junit"
 
@@ -207,3 +216,44 @@ def test_unreadable_outcome_json_is_a_row(tmp_path):
     result = load_level("unit", [d])
     assert result.rows[0].note.startswith("no outcome.json")
     assert result.ok is False
+
+
+@pytest.mark.parametrize("bad", ["a", 5, {"a": 1}, ["a", 3], [None]])
+def test_invalid_expected_is_ignored_and_noted(tmp_path, bad):
+    xml = '<testsuite name="s"><testcase classname="k" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "success", files={"r.xml": xml})
+    meta = json.loads((d / "outcome.json").read_text())
+    meta["expected"] = bad
+    (d / "outcome.json").write_text(json.dumps(meta))
+    result = load_level("unit", [d])
+    assert [r.key for r in result.rows] == ["k", "unit"]
+    assert result.rows[1].note == "invalid expected list"
+    assert result.ok is False  # a config error fails closed even when the command succeeded
+    assert not any(r.key in ("a", "3", "5") for r in result.rows)
+
+
+def test_expected_name_already_seen_is_not_duplicated(tmp_path):
+    xml = '<testsuite name="a"><testcase classname="a" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "success", expected=["a", "a"], files={"r.xml": xml})
+    result = load_level("unit", [d])
+    assert [r.key for r in result.rows] == ["a"]
+    assert result.rows[0].note == ""
+
+
+def test_bad_time_attribute_is_ignored(tmp_path):
+    xml = '<testsuite name="s"><testcase classname="k" name="t" time="soon"/></testsuite>'
+    (case,) = parse_junit(write(tmp_path / "r.xml", xml))
+    assert case.time is None
+
+
+@pytest.mark.parametrize("with_xml", [True, False])
+def test_failed_command_stays_red_and_keeps_its_note_when_expected_is_invalid(tmp_path, with_xml):
+    xml = '<testsuite name="s"><testcase classname="k" name="t"/></testsuite>'
+    d = artifact(tmp_path, "unit", "unit", "failure", files={"r.xml": xml} if with_xml else None)
+    meta = json.loads((d / "outcome.json").read_text())
+    meta["expected"] = "oops"
+    (d / "outcome.json").write_text(json.dumps(meta))
+    result = load_level("unit", [d])
+    (row,) = [r for r in result.rows if r.key == "unit"]
+    assert row.note == (COMMAND_FAILED if with_xml else NO_RESULTS_FAILED)
+    assert not result.ok
