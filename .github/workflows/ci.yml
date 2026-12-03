@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  self:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: self
+      install: pip install -r requirements-dev.txt
+      source: scripts
+      unit: tests
+      lint: |
+        ruff check: ruff check --output-format=github .
+        ruff format: ruff format --check .
+        actionlint: actionlint
+        zizmor: zizmor --min-severity medium .github actions
+        check_pins: python3 scripts/check_pins.py .github/workflows actions
+
+  example-python:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: example
+      working-directory: examples/python
+      source: example
+      unit: tests/unit
+      integration: tests/integration
+      dependency-review: false
+
+  report:
+    needs: [self, example-python]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/report.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      gates: combined=100

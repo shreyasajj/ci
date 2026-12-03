@@ -1,0 +1,374 @@
+name: Python
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: >-
+          Distinguishes several calls of this workflow in one caller; it becomes part of the
+          artifact names, so each call needs its own.
+        type: string
+        default: ""
+      python-version:
+        description: Python version for actions/setup-python.
+        type: string
+        default: "3.13"
+      install:
+        description: Shell command that installs the project and its test dependencies.
+        type: string
+        default: ""
+      apt-packages:
+        description: Space or newline separated apt packages to install first.
+        type: string
+        default: ""
+      working-directory:
+        description: Directory of the project; every command runs in it.
+        type: string
+        default: "."
+      env:
+        description: Newline list of KEY=VALUE environment variables set in every job.
+        type: string
+        default: ""
+      source:
+        description: >-
+          Space or newline separated paths coverage is measured over (passed as --cov). Files
+          under them that no test imports count as 0%.
+        type: string
+        required: true
+      unit:
+        description: pytest arguments of the unit tests (shell syntax). Empty means no unit tests.
+        type: string
+        default: ""
+      component:
+        description: pytest arguments of the component tests. Empty means no component tests.
+        type: string
+        default: ""
+      integration:
+        description: pytest arguments of the integration tests. Empty means no integration tests.
+        type: string
+        default: ""
+      lint:
+        description: >-
+          One `name: command` per line for run-checks. ruff is installed when a check uses it and
+          it is not installed yet.
+        type: string
+        default: |
+          ruff check: ruff check --output-format=github .
+          ruff format: ruff format --check .
+      ha-validate:
+        description: Validate a Home Assistant integration with hassfest and HACS.
+        type: boolean
+        default: false
+      dependency-review:
+        description: Review dependency changes on pull requests.
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Timeout of each job.
+        type: number
+        default: 30
+
+permissions: {}
+
+env:
+  RUFF_VERSION: "0.17.6"
+
+jobs:
+  lint:
+    if: inputs.lint != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set environment
+        if: inputs.env != ''
+        env:
+          VARIABLES: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::env lines must look like KEY=VALUE, got a line starting with '${line%%=*}'"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$VARIABLES"
+      - name: Install apt packages
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          read -ra packages -d '' <<< "$PACKAGES" || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install
+        if: inputs.install != ''
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: bash -eo pipefail -c "$INSTALL"
+      - name: Install ruff
+        env:
+          CHECKS: ${{ inputs.lint }}
+        run: |
+          if grep -qw ruff <<< "$CHECKS" && ! command -v ruff > /dev/null; then
+            python -m pip install "ruff==$RUFF_VERSION"
+          fi
+      - name: Lint
+        uses: $/actions/run-checks
+        with:
+          checks: ${{ inputs.lint }}
+          title: ${{ inputs.name != '' && format('Lint ({0})', inputs.name) || 'Lint' }}
+          working-directory: ${{ inputs.working-directory }}
+
+  unit:
+    if: inputs.unit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set environment
+        if: inputs.env != ''
+        env:
+          VARIABLES: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::env lines must look like KEY=VALUE, got a line starting with '${line%%=*}'"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$VARIABLES"
+      - name: Install apt packages
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          read -ra packages -d '' <<< "$PACKAGES" || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install
+        if: inputs.install != ''
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: bash -eo pipefail -c "$INSTALL"
+      - name: Install pytest-cov
+        run: python -m pip install pytest-cov
+      - name: Coverage arguments
+        id: cov
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          read -ra paths -d '' <<< "$SOURCE" || true
+          if [ "${#paths[@]}" -eq 0 ]; then
+            echo "::error::source must name at least one path"
+            exit 1
+          fi
+          args=()
+          for path in "${paths[@]}"; do
+            args+=("$(printf -- '--cov=%q' "$path")")
+          done
+          echo "args=${args[*]}" >> "$GITHUB_OUTPUT"
+      - name: Unit tests
+        uses: $/actions/test-level
+        with:
+          level: unit
+          id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.cov.outputs.args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.unit }}
+
+  component:
+    if: inputs.component != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set environment
+        if: inputs.env != ''
+        env:
+          VARIABLES: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::env lines must look like KEY=VALUE, got a line starting with '${line%%=*}'"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$VARIABLES"
+      - name: Install apt packages
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          read -ra packages -d '' <<< "$PACKAGES" || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install
+        if: inputs.install != ''
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: bash -eo pipefail -c "$INSTALL"
+      - name: Install pytest-cov
+        run: python -m pip install pytest-cov
+      - name: Coverage arguments
+        id: cov
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          read -ra paths -d '' <<< "$SOURCE" || true
+          if [ "${#paths[@]}" -eq 0 ]; then
+            echo "::error::source must name at least one path"
+            exit 1
+          fi
+          args=()
+          for path in "${paths[@]}"; do
+            args+=("$(printf -- '--cov=%q' "$path")")
+          done
+          echo "args=${args[*]}" >> "$GITHUB_OUTPUT"
+      - name: Component tests
+        uses: $/actions/test-level
+        with:
+          level: component
+          id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.cov.outputs.args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.component }}
+
+  integration:
+    if: inputs.integration != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set environment
+        if: inputs.env != ''
+        env:
+          VARIABLES: ${{ inputs.env }}
+        run: |
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            if [ -z "$line" ] || [[ "$line" == \#* ]]; then
+              continue
+            fi
+            if [[ ! "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::env lines must look like KEY=VALUE, got a line starting with '${line%%=*}'"
+              exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done <<< "$VARIABLES"
+      - name: Install apt packages
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          read -ra packages -d '' <<< "$PACKAGES" || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install
+        if: inputs.install != ''
+        env:
+          INSTALL: ${{ inputs.install }}
+        run: bash -eo pipefail -c "$INSTALL"
+      - name: Install pytest-cov
+        run: python -m pip install pytest-cov
+      - name: Coverage arguments
+        id: cov
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          read -ra paths -d '' <<< "$SOURCE" || true
+          if [ "${#paths[@]}" -eq 0 ]; then
+            echo "::error::source must name at least one path"
+            exit 1
+          fi
+          args=()
+          for path in "${paths[@]}"; do
+            args+=("$(printf -- '--cov=%q' "$path")")
+          done
+          echo "args=${args[*]}" >> "$GITHUB_OUTPUT"
+      - name: Integration tests
+        uses: $/actions/test-level
+        with:
+          level: integration
+          id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.cov.outputs.args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.integration }}
+
+  dependency-review:
+    if: github.event_name == 'pull_request' && inputs.dependency-review
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - name: Review dependencies
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
