@@ -1,0 +1,82 @@
+name: Python setup
+description: >-
+  Set the environment, install apt packages, set up Python and install the project. With
+  coverage-source it also installs pytest-cov and outputs the matching --cov arguments.
+inputs:
+  python-version:
+    description: Python version for actions/setup-python.
+    default: "3.13"
+  apt-packages:
+    description: Space or newline separated apt packages to install.
+    default: ""
+  env:
+    description: Newline list of KEY=VALUE environment variables for the rest of the job.
+    default: ""
+  install:
+    description: Shell command that installs the project and its test dependencies.
+    default: ""
+  working-directory:
+    description: Directory the install command runs in.
+    default: "."
+  coverage-source:
+    description: >-
+      Space or newline separated paths coverage is measured over. Empty means no coverage
+      setup.
+    default: ""
+outputs:
+  cov-args:
+    description: One --cov=<path> per coverage-source path, shell quoted.
+    value: ${{ steps.cov.outputs.args }}
+runs:
+  using: composite
+  steps:
+    - name: Set environment
+      if: inputs.env != ''
+      shell: bash
+      env:
+        VARIABLES: ${{ inputs.env }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/env_lines.py" --lines "$VARIABLES"
+
+    - name: Install apt packages
+      if: inputs.apt-packages != ''
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.apt-packages }}
+      run: |
+        read -ra packages -d '' <<< "$PACKAGES" || true
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install
+      if: inputs.install != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL: ${{ inputs.install }}
+      run: bash -eo pipefail -c "$INSTALL"
+
+    - name: Set up coverage
+      id: cov
+      if: inputs.coverage-source != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SOURCE: ${{ inputs.coverage-source }}
+      run: |
+        read -ra paths -d '' <<< "$SOURCE" || true
+        if [ "${#paths[@]}" -eq 0 ]; then
+          echo "::error::coverage-source must name at least one path"
+          exit 1
+        fi
+        # pip leaves a pytest-cov the install step already pinned alone.
+        python -m pip install pytest-cov
+        args=()
+        for path in "${paths[@]}"; do
+          args+=("$(printf -- '--cov=%q' "$path")")
+        done
+        echo "args=${args[*]}" >> "$GITHUB_OUTPUT"

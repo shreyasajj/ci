@@ -36,6 +36,8 @@ jobs:
     with:
       name: example
       working-directory: examples/python
+      env: |
+        EXAMPLE_ENV_CHECK=set by python-setup
       source: example
       unit: tests/unit
       integration: tests/integration
