@@ -193,6 +193,7 @@ def test_commit_with_multiline_body_and_breaking_footer(tmp_path, monkeypatch):
 
 def test_git_failure_surfaces_stderr(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setenv("LC_ALL", "C")  # git's message is matched below
     plain = tmp_path / "plain"
     plain.mkdir()
     code, text = run_cli(plain, tmp_path, monkeypatch)

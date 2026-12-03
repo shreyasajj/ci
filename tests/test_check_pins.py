@@ -154,7 +154,7 @@ def test_gh_wrapper_returns_stdout_and_passes_args(monkeypatch):
     assert seen["cmd"] == ["gh", "api", "x"]
 
 
-def test_online_check_reports_lookup_failure_once_per_ref(monkeypatch, tmp_path):
+def test_online_check_reports_lookup_failure_for_each_use_but_looks_up_once(monkeypatch, tmp_path):
     calls = []
 
     def fail(args):
