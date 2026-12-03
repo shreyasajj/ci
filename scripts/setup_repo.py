@@ -1,11 +1,13 @@
 """Set up a repository for the shared CI: merge settings, security, ruleset and app secrets.
 
-Without --apply it only prints the `gh` commands it would run. The one call it makes either
-way is a read-only lookup of the repository's rulesets, to choose between create and update.
-Secret values are passed to `gh secret set` on stdin and are never printed.
+Without --apply it only prints the `gh` commands it would run. Either way it first makes
+read-only lookups: the repository's visibility and default branch, and its rulesets (to choose
+between create and update, and to warn about other rulesets on the default branch, which it never
+deletes). Secret values are passed to `gh secret set` on stdin and are never printed.
 """
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -22,6 +24,7 @@ SECRETS = {
     "CI_APP_ID": ("CI_APP_ID", False),
     "CI_APP_PRIVATE_KEY": ("CI_APP_PRIVATE_KEY_FILE", True),
 }
+DEFAULT_SETUP = "code-scanning/default-setup"
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
 
 
@@ -35,14 +38,74 @@ def _run(cmd: list[str], stdin: str | None) -> None:
     subprocess.run(cmd, check=True, capture_output=True, text=True, input=stdin)
 
 
-def find_ruleset(repo: str, name: str) -> int | None:
-    """Return the id of the repository ruleset called `name`, if there is one."""
-    out = _read(["gh", "api", f"repos/{repo}/rulesets", "--paginate", "--jq", r'.[] | "\(.id)\t\(.name)"'])
-    for line in out.splitlines():
-        ruleset_id, _, found = line.partition("\t")
-        if found == name:
-            return int(ruleset_id)
-    return None
+def repo_info(repo: str) -> tuple[bool, str]:
+    """Return whether `repo` is private, and its default branch."""
+    out = _read(["gh", "api", f"repos/{repo}", "--jq", r'"\(.private)\t\(.default_branch)"'])
+    private, _, branch = out.strip().partition("\t")
+    return private == "true", branch
+
+
+def list_rulesets(repo: str) -> list[dict]:
+    """Return the summaries of every ruleset that applies to `repo`."""
+    out = _read(["gh", "api", f"repos/{repo}/rulesets", "--paginate", "--jq", ".[]"])
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def get_ruleset(repo: str, ruleset_id: int) -> dict:
+    return json.loads(_read(["gh", "api", f"repos/{repo}/rulesets/{ruleset_id}"]))
+
+
+def _targets_default(ruleset: dict, default_branch: str | None) -> bool:
+    ref = (ruleset.get("conditions") or {}).get("ref_name") or {}
+
+    def matches(patterns: list[str]) -> bool:
+        return any(
+            pattern in ("~ALL", "~DEFAULT_BRANCH")
+            or (default_branch is not None and fnmatch.fnmatchcase(f"refs/heads/{default_branch}", pattern))
+            for pattern in patterns
+        )
+
+    return matches(ref.get("include", [])) and not matches(ref.get("exclude", []))
+
+
+def _required_checks(ruleset: dict) -> list[str]:
+    return [
+        check["context"]
+        for rule in ruleset.get("rules", [])
+        if rule["type"] == "required_status_checks"
+        for check in rule["parameters"]["required_status_checks"]
+    ]
+
+
+def _warn_other_ruleset(repo: str, summary: dict, detail: dict) -> None:
+    checks = ", ".join(_required_checks(detail)) or "none"
+    text = (
+        f"warning: ruleset {summary['name']!r} (id {summary['id']}) also applies to the default branch"
+        f" (required checks: {checks}); "
+    )
+    if summary.get("source_type", "Repository") == "Repository":
+        text += f"remove it with: gh api -X DELETE repos/{repo}/rulesets/{summary['id']}"
+    else:
+        text += f"it comes from {summary['source_type']} {summary.get('source')}; remove or adjust it there"
+    print(text, file=sys.stderr)
+
+
+def _ruleset_command(repo: str, default_branch: str | None) -> list[str]:
+    """Create or update our ruleset, warning about other active rulesets on the default branch."""
+    name = json.loads(RULESET.read_text())["name"]
+    existing = None
+    for summary in list_rulesets(repo):
+        if summary["name"] == name:
+            existing = summary["id"]
+        elif summary.get("target") == "branch" and summary.get("enforcement") == "active":
+            detail = get_ruleset(repo, summary["id"])
+            if _targets_default(detail, default_branch):
+                _warn_other_ruleset(repo, summary, detail)
+    if existing is None:
+        target = ["-X", "POST", f"repos/{repo}/rulesets"]
+    else:
+        target = ["-X", "PUT", f"repos/{repo}/rulesets/{existing}"]
+    return ["gh", "api", *target, "--input", str(RULESET)]
 
 
 def _secret_commands(repo: str, env: Mapping[str, str]) -> list[list[str]]:
@@ -58,8 +121,10 @@ def _secret_commands(repo: str, env: Mapping[str, str]) -> list[list[str]]:
     return cmds
 
 
-def plan(repo: str, private: bool, env: Mapping[str, str]) -> list[list[str]]:
-    """Return the commands that set `repo` up.
+def plan(
+    repo: str, private: bool, env: Mapping[str, str], default_branch: str | None = None
+) -> list[list[str]]:
+    """Return the commands that set `repo` up, CodeQL default setup last.
 
     Private repositories skip secret scanning, CodeQL default setup and the ruleset, which
     need GitHub Pro or Advanced Security there.
@@ -69,18 +134,11 @@ def plan(repo: str, private: bool, env: Mapping[str, str]) -> list[list[str]]:
     if not private:
         for feature in ("secret_scanning", "secret_scanning_push_protection"):
             settings += ["-f", f"security_and_analysis[{feature}][status]=enabled"]
-    cmds = [settings]
-    if not private:
-        default_setup = f"repos/{repo}/code-scanning/default-setup"
-        cmds.append(["gh", "api", "-X", "PATCH", default_setup, "-f", "state=configured"])
-        name = json.loads(RULESET.read_text())["name"]
-        existing = find_ruleset(repo, name)
-        if existing is None:
-            target = ["-X", "POST", f"repos/{repo}/rulesets"]
-        else:
-            target = ["-X", "PUT", f"repos/{repo}/rulesets/{existing}"]
-        cmds.append(["gh", "api", *target, "--input", str(RULESET)])
-    return cmds + _secret_commands(repo, env)
+    if private:
+        return [settings, *_secret_commands(repo, env)]
+    ruleset = _ruleset_command(repo, default_branch)
+    default_setup = ["gh", "api", "-X", "PATCH", f"repos/{repo}/{DEFAULT_SETUP}", "-f", "state=configured"]
+    return [settings, ruleset, *_secret_commands(repo, env), default_setup]
 
 
 def stdin_for(cmd: list[str], env: Mapping[str, str]) -> str | None:
@@ -98,6 +156,10 @@ def _describe(cmd: list[str]) -> str:
     return text
 
 
+def _detail(exc: Exception) -> str:
+    return getattr(exc, "stderr", None) or str(exc)
+
+
 def _repo(value: str) -> str:
     if not _REPO.fullmatch(value):
         raise argparse.ArgumentTypeError(f"expected OWNER/REPO, got {value!r}")
@@ -112,10 +174,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     env = dict(os.environ)
     try:
-        cmds = plan(args.repo, args.private, env)
-    except (ValueError, subprocess.CalledProcessError) as exc:
-        detail = getattr(exc, "stderr", None) or exc
-        print(f"error: {detail}", file=sys.stderr)
+        private, default_branch = repo_info(args.repo)
+        if args.private and not private:
+            print(
+                f"error: --private was given but {args.repo} is public; not skipping its protection",
+                file=sys.stderr,
+            )
+            return 2
+        cmds = plan(args.repo, private, env, default_branch)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"error: {_detail(exc)}", file=sys.stderr)
         return 2
     if not args.apply:
         for cmd in cmds:
@@ -126,7 +194,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"running: {_describe(cmd)}")
         try:
             _run(cmd, stdin_for(cmd, env))
+        except OSError as exc:
+            print(f"error: {_describe(cmd)}: {exc}", file=sys.stderr)
+            return 2
         except subprocess.CalledProcessError as exc:
+            if cmd[4].endswith(DEFAULT_SETUP):
+                # An advanced CodeQL workflow or no supported language makes GitHub refuse this.
+                print(f"warning: CodeQL default setup was not enabled: {exc.stderr}", file=sys.stderr)
+                continue
             print(f"error: {_describe(cmd)} failed: {exc.stderr}", file=sys.stderr)
             return 1
     return 0
