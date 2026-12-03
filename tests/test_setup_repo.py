@@ -307,6 +307,50 @@ def test_failed_default_setup_only_warns(env, github, monkeypatch, capsys):
     )
 
 
+NOT_CONFIGURED = [*DEFAULT_SETUP[:-1], "state=not-configured"]
+
+
+def test_advanced_codeql_turns_default_setup_off(env, github):
+    cmds = sr.plan(REPO, private=False, env=env, default_branch="main", codeql="advanced")
+    assert cmds[-1] == NOT_CONFIGURED
+    assert DEFAULT_SETUP not in cmds
+
+
+def test_private_plan_ignores_codeql_mode(env, github):
+    cmds = sr.plan(REPO, private=True, env=env, codeql="advanced")
+    assert not any("code-scanning" in arg for cmd in cmds for arg in cmd)
+
+
+def test_codeql_flag_reaches_the_plan(env, runner, github, monkeypatch, capsys):
+    use_env(monkeypatch, env)
+    assert sr.main([REPO, "--codeql", "advanced", "--apply"]) == 0
+    cmds = [cmd for cmd, stdin in runner]
+    assert cmds[-1] == NOT_CONFIGURED
+
+
+def test_codeql_flag_defaults_to_default_setup(env, runner, github, monkeypatch):
+    use_env(monkeypatch, env)
+    assert sr.main([REPO, "--apply"]) == 0
+    assert [cmd for cmd, stdin in runner][-1] == DEFAULT_SETUP
+
+
+def test_codeql_flag_rejects_other_values(capsys):
+    with pytest.raises(SystemExit):
+        sr.main([REPO, "--codeql", "both"])
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_failed_not_configured_only_warns(env, github, monkeypatch, capsys):
+    def run(cmd, stdin):
+        if cmd == NOT_CONFIGURED:
+            raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 422")
+
+    monkeypatch.setattr(sr, "_run", run)
+    use_env(monkeypatch, env)
+    assert sr.main([REPO, "--codeql", "advanced", "--apply"]) == 0
+    assert "warning: CodeQL default setup was not turned off: HTTP 422" in capsys.readouterr().err
+
+
 def test_apply_stops_at_first_failure(env, github, monkeypatch, capsys):
     calls = []
 

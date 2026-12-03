@@ -25,6 +25,8 @@ APP_SETTINGS = {
     "CI_APP_PRIVATE_KEY": ("CI_APP_PRIVATE_KEY_FILE", True),
 }
 DEFAULT_SETUP = "code-scanning/default-setup"
+# --codeql value -> default setup state
+CODEQL_STATES = {"default": "configured", "advanced": "not-configured"}
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
 
 
@@ -122,12 +124,18 @@ def _app_setting_commands(repo: str, env: Mapping[str, str]) -> list[list[str]]:
 
 
 def plan(
-    repo: str, private: bool, env: Mapping[str, str], default_branch: str | None = None
+    repo: str,
+    private: bool,
+    env: Mapping[str, str],
+    default_branch: str | None = None,
+    codeql: str = "default",
 ) -> list[list[str]]:
     """Return the commands that set `repo` up, CodeQL default setup last.
 
-    Private repositories skip secret scanning, CodeQL default setup and the ruleset, which
-    need GitHub Pro or Advanced Security there.
+    `codeql` "default" turns CodeQL default setup on; "advanced" turns it off, for a repository
+    that runs its own CodeQL workflow (default setup would disable that workflow and block its
+    uploads). Private repositories skip secret scanning, CodeQL default setup and the ruleset,
+    which need GitHub Pro or Advanced Security there.
     """
     settings = ["gh", "api", "-X", "PATCH", f"repos/{repo}"]
     settings += ["-F", "allow_auto_merge=true", "-F", "delete_branch_on_merge=true"]
@@ -137,7 +145,8 @@ def plan(
     if private:
         return [settings, *_app_setting_commands(repo, env)]
     ruleset = _ruleset_command(repo, default_branch)
-    default_setup = ["gh", "api", "-X", "PATCH", f"repos/{repo}/{DEFAULT_SETUP}", "-f", "state=configured"]
+    state = f"state={CODEQL_STATES[codeql]}"
+    default_setup = ["gh", "api", "-X", "PATCH", f"repos/{repo}/{DEFAULT_SETUP}", "-f", state]
     return [settings, ruleset, *_app_setting_commands(repo, env), default_setup]
 
 
@@ -171,6 +180,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("repo", type=_repo, help="OWNER/REPO")
     parser.add_argument("--apply", action="store_true", help="run the commands instead of printing them")
     parser.add_argument("--private", action="store_true", help="skip features that need GitHub Pro")
+    parser.add_argument(
+        "--codeql",
+        choices=sorted(CODEQL_STATES),
+        default="default",
+        help="default: turn CodeQL default setup on; advanced: turn it off for a CodeQL workflow",
+    )
     args = parser.parse_args(argv)
     env = dict(os.environ)
     try:
@@ -181,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        cmds = plan(args.repo, private, env, default_branch)
+        cmds = plan(args.repo, private, env, default_branch, args.codeql)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         print(f"error: {_detail(exc)}", file=sys.stderr)
         return 2
@@ -199,8 +214,11 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         except subprocess.CalledProcessError as exc:
             if cmd[4].endswith(DEFAULT_SETUP):
-                # An advanced CodeQL workflow or no supported language makes GitHub refuse this.
-                print(f"warning: CodeQL default setup was not enabled: {exc.stderr}", file=sys.stderr)
+                # GitHub answers 403 (archived, or no Advanced Security), 409 (another default
+                # setup change is being validated) or 422 (the repository is not in the required
+                # state, e.g. no language default setup supports).
+                done = "enabled" if cmd[-1] == "state=configured" else "turned off"
+                print(f"warning: CodeQL default setup was not {done}: {exc.stderr}", file=sys.stderr)
                 continue
             print(f"error: {_describe(cmd)} failed: {exc.stderr}", file=sys.stderr)
             return 1
