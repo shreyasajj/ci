@@ -1,6 +1,7 @@
 # CodeQL advanced setup, for languages GitHub's default setup can't build (Kotlin/Android with a
 # manual Gradle build, C++). Each language is its own job. Interpreted languages (python,
-# javascript-typescript, actions, ruby, rust) always use build mode none.
+# javascript-typescript, actions, ruby, rust) always use build mode none; build-mode applies to the
+# compiled ones (c-cpp, csharp, go, java-kotlin, swift).
 name: CodeQL
 
 on:
@@ -11,9 +12,12 @@ on:
         type: string
         required: true
       build-mode:
-        description: "Build mode of the compiled languages: none, autobuild or manual."
+        description: >-
+          Build mode of the compiled languages: none, autobuild or manual. Empty (the default) means
+          manual when build-command is set and autobuild otherwise. none skips Kotlin sources (a
+          warning) and is not supported for go and swift (an error).
         type: string
-        default: none
+        default: ""
       build-command:
         description: Shell command that builds the compiled languages when build-mode is manual.
         type: string
@@ -62,13 +66,31 @@ jobs:
           BUILD_COMMAND: ${{ inputs.build-command }}
         run: |
           case "$BUILD_MODE" in
-            none|autobuild|manual) ;;
-            *) echo "::error::build-mode must be none, autobuild or manual, not '$BUILD_MODE'"; exit 1 ;;
+            ""|none|autobuild|manual) ;;
+            *) echo "::error::build-mode must be empty, none, autobuild or manual, not '$BUILD_MODE'"; exit 1 ;;
           esac
           case "$LANGUAGE" in
-            c-cpp|c|cpp|csharp|go|java-kotlin|java|kotlin|swift) mode="$BUILD_MODE" ;;
-            *) mode=none ;;
+            c-cpp|c|cpp|csharp|go|java-kotlin|java|kotlin|swift) compiled=true ;;
+            *) compiled=false ;;
           esac
+          if [ "$compiled" = false ]; then
+            mode=none
+          elif [ -n "$BUILD_MODE" ]; then
+            mode="$BUILD_MODE"
+          elif [ -n "$BUILD_COMMAND" ]; then
+            mode=manual
+          else
+            mode=autobuild
+          fi
+          if [ "$mode" = none ]; then
+            case "$LANGUAGE" in
+              java-kotlin|java|kotlin)
+                echo "::warning::Kotlin sources are not analysed with build-mode none; use autobuild or manual" ;;
+              go|swift)
+                echo "::error::build-mode none is not supported for $LANGUAGE; use autobuild or manual"
+                exit 1 ;;
+            esac
+          fi
           if [ "$mode" = manual ] && [ -z "$BUILD_COMMAND" ]; then
             echo "::error::build-mode manual needs a build-command"
             exit 1

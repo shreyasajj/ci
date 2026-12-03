@@ -33,10 +33,9 @@ permissions: {}
 jobs:
   automerge:
     name: Auto-merge
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.user.login == 'dependabot[bot]'
-      && github.event.pull_request.head.repo.full_name == github.repository
+    # The pull request's author (not spoofable) decides; github.actor is an extra check on top, so
+    # zizmor's spoofable-actor finding does not apply.
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && github.actor == 'dependabot[bot]' # zizmor: ignore[bot-conditions]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -72,13 +71,17 @@ jobs:
             echo "| Version | $(clean "$PREVIOUS") -> $(clean "$NEW") |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check the app secrets
+      - name: Check the update and the app secrets
         id: app
         env:
+          NAMES: ${{ steps.metadata.outputs.dependency-names }}
           APP_ID: ${{ secrets.app-id }}
           APP_PRIVATE_KEY: ${{ secrets.app-private-key }}
         run: |
-          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+          if [ -z "$NAMES" ]; then
+            echo "::warning::fetch-metadata found no dependencies (the commit could not be verified as Dependabot's), so auto-merge was not enabled."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::app-id or app-private-key is empty, so auto-merge was not enabled. Store CI_APP_ID and CI_APP_PRIVATE_KEY as Dependabot secrets."

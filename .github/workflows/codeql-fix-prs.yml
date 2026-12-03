@@ -16,7 +16,9 @@
 #         app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
 #
 # Branches, commits and pull requests are made with a GitHub App token, so they start CI on the
-# fix branch by themselves. Without the secrets the job ends with a warning.
+# fix branch by themselves. Without the secrets the job ends with a warning. The script is checked
+# out from shreyasajj/ci with the caller's GITHUB_TOKEN, which works only because shreyasajj/ci is
+# public.
 name: CodeQL fix PRs
 
 on:
