@@ -84,18 +84,18 @@ def runtime(owner_repo_path: str, sha: str) -> str:
                 ]
             )
         except subprocess.CalledProcessError as err:
-            last_error = err
+            last_error = (err.stderr or "").strip() or str(err)
             continue
         in_runs = False
         for line in text.splitlines():
-            if re.match(r"^runs:\s*$", line):
+            if re.match(r"^runs:\s*(#.*)?$", line):
                 in_runs = True
             elif in_runs and (m := re.match(r"^\s+using:\s*['\"]?([\w.-]+)", line)):
                 return m.group(1)
-            elif in_runs and re.match(r"^\S", line):
+            elif in_runs and re.match(r"^[^\s#]", line):
                 in_runs = False
         return "unknown"
-    raise RuntimeError(f"no action.yml for {owner_repo_path}@{sha}: {last_error}")
+    raise RuntimeError(f"could not look up {owner_repo_path}@{sha}: {last_error}")
 
 
 def check_files(paths: list[Path], online: bool = False) -> list[str]:
