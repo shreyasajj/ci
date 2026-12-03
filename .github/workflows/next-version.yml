@@ -1,3 +1,7 @@
+# Release step 1: the next version, tag and notes from the commits since the latest vX.Y.Z tag.
+# Callers must run CI and release in one workflow serialised by a workflow-level concurrency group
+# (`group: release` on pushes, `cancel-in-progress: false`), and gate their build and publish jobs
+# on `release == 'true'`.
 name: Next version
 
 on:

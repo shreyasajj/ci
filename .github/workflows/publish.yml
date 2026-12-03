@@ -1,3 +1,11 @@
+# Release step 3: tag the commit and create its GitHub release with the run's release-* artifacts.
+# Callers must run CI and release in one workflow serialised by a workflow-level concurrency group
+# (`group: release` on pushes, `cancel-in-progress: false`) and call this only when
+# next-version.yml says `release == 'true'`. Publishing stops with a notice when the commit is no
+# longer the tip of the default branch, and fails when the tag already exists at another commit.
+# If the release or the major-tag move fails, use "Re-run failed jobs" (not "Re-run all jobs"): the
+# re-run keeps the version and sees the tag at this commit. Releases created with GITHUB_TOKEN do
+# not trigger `on: release` workflows.
 name: Publish
 
 on:

@@ -2,7 +2,8 @@ name: Publish release
 description: >-
   Tag the current commit and create its GitHub release with the downloaded release-* artifacts
   attached, but only while the commit is still the tip of the default branch; otherwise a newer
-  run releases it and this one stops with a notice.
+  run releases it and this one stops with a notice. Fails when the tag already exists at another
+  commit.
 inputs:
   version:
     description: Version to release (MAJOR.MINOR.PATCH), from next-version.
@@ -48,12 +49,29 @@ runs:
         branch="${BRANCH:-$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)}"
         tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)"
         echo "Tip of $branch: $tip, this run: $SHA"
-        if [ "$tip" = "$SHA" ]; then
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "::notice::A newer commit is on $branch; it will be released by its own run."
+        if [ "$tip" != "$SHA" ]; then
+          echo "::notice::A newer commit is on $branch; it will be released by the next CI run on $branch."
           echo "publish=false" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
+        # Never move an existing release tag: it must already point at this commit (a re-run of
+        # failed jobs), otherwise stop. Annotated tags are followed to their commit.
+        if ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2>&1)"; then
+          read -r type target <<< "$ref"
+          while [ "$type" = tag ]; do
+            ref="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$target" --jq '.object.type + " " + .object.sha')"
+            read -r type target <<< "$ref"
+          done
+          if [ "$target" != "$SHA" ]; then
+            echo "::error::tag $TAG already points at $target, not at this commit $SHA."
+            exit 1
+          fi
+          echo "Tag $TAG already points at this commit; publishing again."
+        elif [[ "$ref" != *"HTTP 404"* ]]; then
+          echo "::error::Could not read tag $TAG: $ref"
+          exit 1
+        fi
+        echo "publish=true" >> "$GITHUB_OUTPUT"
 
     - name: Download release artifacts
       if: steps.tip.outputs.publish == 'true'
