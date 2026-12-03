@@ -1,0 +1,84 @@
+name: Report
+description: Combine the test and coverage artifacts of all levels into the job summary and enforce the gates.
+inputs:
+  title:
+    description: Heading of the report.
+    default: Tests and coverage
+  gates:
+    description: Lines such as combined=80 or unit=90.
+    default: ""
+  needs:
+    description: JSON of the calling workflow's needs context.
+    default: "{}"
+runs:
+  using: composite
+  steps:
+    - name: Download test results
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ci-tests-*
+        path: ${{ github.workspace }}/.ci-report/tests
+
+    - name: Download coverage
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ci-coverage-*
+        path: ${{ github.workspace }}/.ci-report/coverage-in
+
+    - name: Merge unit coverage
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/**') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      with:
+        reports: .ci-report/coverage-in/ci-coverage-unit-*/**
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        targetdir: .ci-report/coverage/unit
+
+    - name: Merge component coverage
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/**') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      with:
+        reports: .ci-report/coverage-in/ci-coverage-component-*/**
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        targetdir: .ci-report/coverage/component
+
+    - name: Merge integration coverage
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/**') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      with:
+        reports: .ci-report/coverage-in/ci-coverage-integration-*/**
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        targetdir: .ci-report/coverage/integration
+
+    - name: Merge combined coverage
+      if: hashFiles('.ci-report/coverage-in/**') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # 5.6.1
+      with:
+        reports: .ci-report/coverage-in/**
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        targetdir: .ci-report/coverage/combined
+
+    - name: Render report
+      shell: bash
+      env:
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_GATES: ${{ inputs.gates }}
+        INPUT_NEEDS: ${{ inputs.needs }}
+        WORKSPACE: ${{ github.workspace }}
+      run: |
+        mkdir -p .ci-report/coverage
+        set +e
+        python3 "$GITHUB_ACTION_PATH/../../scripts/report.py" \
+          --title "$INPUT_TITLE" \
+          --results .ci-report/tests \
+          --coverage .ci-report/coverage \
+          --gates "$INPUT_GATES" \
+          --needs "$INPUT_NEEDS" \
+          --root "$WORKSPACE" > "$RUNNER_TEMP/ci-report.md"
+        status=$?
+        set -e
+        cat "$RUNNER_TEMP/ci-report.md" >> "$GITHUB_STEP_SUMMARY"
+        exit "$status"

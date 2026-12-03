@@ -1,0 +1,111 @@
+name: Test level
+description: Run the tests of one level and upload their JUnit and coverage files for the report action.
+inputs:
+  level:
+    description: unit, component or integration.
+    required: true
+  command:
+    description: Shell command that runs the tests. It sees CI_RESULTS_DIR and CI_COVERAGE_DIR.
+    required: true
+  id:
+    description: Distinguishes several runs of one level. Empty means the calling job's id.
+    default: ""
+  results:
+    description: Glob of JUnit files to keep; environment variables are expanded.
+    default: $CI_RESULTS_DIR/**/*.xml
+  coverage:
+    description: Glob of coverage files to keep; environment variables are expanded.
+    default: $CI_COVERAGE_DIR/**/*
+  working-directory:
+    description: Directory the command runs in and the globs are relative to.
+    default: "."
+  expected:
+    description: Newline list of test names that must appear in the results.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Run tests
+      id: run
+      shell: bash
+      env:
+        INPUT_LEVEL: ${{ inputs.level }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_ID: ${{ inputs.id }}
+        INPUT_RESULTS: ${{ inputs.results }}
+        INPUT_COVERAGE: ${{ inputs.coverage }}
+        INPUT_CWD: ${{ inputs.working-directory }}
+        INPUT_EXPECTED: ${{ inputs.expected }}
+        JOB_ID: ${{ github.job }}
+      run: |
+        case "$INPUT_LEVEL" in
+          unit|component|integration) ;;
+          *) echo "::error::level must be unit, component or integration, got '$INPUT_LEVEL'"; exit 2 ;;
+        esac
+        id="${INPUT_ID:-$JOB_ID}"
+        out="$RUNNER_TEMP/ci-out-$INPUT_LEVEL-$id"
+        rm -rf "$out"
+        mkdir -p "$out/tests" "$out/coverage" "$out/raw-results" "$out/raw-coverage"
+        export CI_RESULTS_DIR="$out/raw-results" CI_COVERAGE_DIR="$out/raw-coverage"
+        echo "tests=$out/tests" >> "$GITHUB_OUTPUT"
+        echo "coverage=$out/coverage" >> "$GITHUB_OUTPUT"
+        echo "id=$id" >> "$GITHUB_OUTPUT"
+
+        set +e
+        (cd "$INPUT_CWD" && bash -c "$INPUT_COMMAND")
+        status=$?
+        set -e
+
+        export OUT="$out" STATUS="$status" ID="$id"
+        python3 - <<'PY'
+        import glob
+        import json
+        import os
+        import shutil
+
+        out = os.environ["OUT"]
+        os.chdir(os.environ["INPUT_CWD"])
+
+        def keep(pattern, target):
+            seen = set()
+            for path in sorted(glob.glob(os.path.expandvars(pattern), recursive=True)):
+                if not os.path.isfile(path):
+                    continue
+                real = os.path.realpath(path)
+                if real in seen:
+                    continue
+                seen.add(real)
+                name = f"{len(seen)}-{os.path.basename(path)}"
+                shutil.copyfile(path, os.path.join(out, target, name))
+
+        keep(os.environ["INPUT_RESULTS"], "tests")
+        keep(os.environ["INPUT_COVERAGE"], "coverage")
+        expected = [line.strip() for line in os.environ["INPUT_EXPECTED"].splitlines() if line.strip()]
+        outcome = {
+            "level": os.environ["INPUT_LEVEL"],
+            "id": os.environ["ID"],
+            "outcome": "success" if os.environ["STATUS"] == "0" else "failure",
+            "expected": expected,
+        }
+        with open(os.path.join(out, "tests", "outcome.json"), "w", encoding="utf-8") as handle:
+            json.dump(outcome, handle)
+        PY
+        exit "$status"
+
+    - name: Upload test results
+      if: always() && steps.run.outputs.tests != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-tests-${{ inputs.level }}-${{ steps.run.outputs.id }}
+        path: ${{ steps.run.outputs.tests }}
+        retention-days: 7
+        if-no-files-found: error
+
+    - name: Upload coverage
+      if: always() && steps.run.outputs.coverage != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-coverage-${{ inputs.level }}-${{ steps.run.outputs.id }}
+        path: ${{ steps.run.outputs.coverage }}
+        retention-days: 7
+        if-no-files-found: ignore
