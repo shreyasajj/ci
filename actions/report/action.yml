@@ -29,7 +29,7 @@ runs:
       if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/**') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
-        reports: .ci-report/coverage-in/ci-coverage-unit-*/**
+        reports: .ci-report/coverage-in/ci-coverage-unit-*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
         targetdir: .ci-report/coverage/unit
@@ -38,7 +38,7 @@ runs:
       if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/**') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
-        reports: .ci-report/coverage-in/ci-coverage-component-*/**
+        reports: .ci-report/coverage-in/ci-coverage-component-*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
         targetdir: .ci-report/coverage/component
@@ -47,7 +47,7 @@ runs:
       if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/**') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
-        reports: .ci-report/coverage-in/ci-coverage-integration-*/**
+        reports: .ci-report/coverage-in/ci-coverage-integration-*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
         targetdir: .ci-report/coverage/integration
@@ -56,7 +56,7 @@ runs:
       if: hashFiles('.ci-report/coverage-in/**') != ''
       uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
       with:
-        reports: .ci-report/coverage-in/**
+        reports: .ci-report/coverage-in/*/*
         sourcedirs: ${{ github.workspace }}
         reporttypes: Cobertura
         targetdir: .ci-report/coverage/combined
