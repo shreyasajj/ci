@@ -1,0 +1,39 @@
+name: Home Assistant package
+description: >-
+  Zip the single integration under <root>/custom_components with the version stamped into its
+  manifest.json (the hacs.json filename, if set, names the zip), and upload it as the
+  release-ha-zip artifact for publish-release.
+inputs:
+  version:
+    description: Version to stamp, such as 1.2.3.
+    required: true
+  root:
+    description: Repository directory that holds custom_components (and hacs.json).
+    default: "."
+outputs:
+  zip:
+    description: Path of the zip.
+    value: ${{ steps.package.outputs.zip }}
+runs:
+  using: composite
+  steps:
+    - name: Package
+      id: package
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ROOT: ${{ inputs.root }}
+      run: |
+        out="$RUNNER_TEMP/ha-package"
+        rm -rf "$out"
+        zip=$(python3 "$GITHUB_ACTION_PATH/../../scripts/ha_package.py" \
+          --version "$VERSION" --root "$ROOT" --out "$out")
+        echo "Packaged $zip"
+        echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+    - name: Upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-ha-zip
+        path: ${{ steps.package.outputs.zip }}
+        if-no-files-found: error

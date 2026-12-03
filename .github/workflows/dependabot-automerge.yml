@@ -1,0 +1,106 @@
+# Enables auto-merge (squash) on Dependabot pull requests, for every update type, majors included.
+# GitHub merges once the required checks pass. Call it from `on: pull_request` (never
+# pull_request_target):
+#
+#   jobs:
+#     automerge:
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#       uses: shreyasajj/ci/.github/workflows/dependabot-automerge.yml@<sha> # vX.Y.Z
+#       secrets:
+#         app-id: ${{ secrets.CI_APP_ID }}
+#         app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+#
+# The merge uses a GitHub App token so that the merge commit starts the default branch's CI and
+# release. Runs started by Dependabot only see Dependabot secrets, so store CI_APP_ID and
+# CI_APP_PRIVATE_KEY as both Actions and Dependabot secrets. Without them the job ends with a
+# warning and enables nothing.
+name: Dependabot auto-merge
+
+on:
+  workflow_call:
+    secrets:
+      app-id:
+        description: ID (or client ID) of the GitHub App that merges.
+        required: false
+      app-private-key:
+        description: Private key of the GitHub App.
+        required: false
+
+permissions: {}
+
+jobs:
+  automerge:
+    name: Auto-merge
+    if: >-
+      github.event_name == 'pull_request'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    # No checkout: nothing from the pull request runs here.
+    steps:
+      - name: Read the update
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Write the update to the summary
+        env:
+          NAMES: ${{ steps.metadata.outputs.dependency-names }}
+          ECOSYSTEM: ${{ steps.metadata.outputs.package-ecosystem }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+          DEPENDENCY_TYPE: ${{ steps.metadata.outputs.dependency-type }}
+          DIRECTORY: ${{ steps.metadata.outputs.directory }}
+          PREVIOUS: ${{ steps.metadata.outputs.previous-version }}
+          NEW: ${{ steps.metadata.outputs.new-version }}
+        run: |
+          clean() { tr -d '`|\r\n' <<< "$1"; }
+          {
+            echo "## Dependabot update"
+            echo
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Dependencies | \`$(clean "$NAMES")\` |"
+            echo "| Ecosystem | $(clean "$ECOSYSTEM") |"
+            echo "| Update type | $(clean "${UPDATE_TYPE:-unknown}") |"
+            echo "| Dependency type | $(clean "$DEPENDENCY_TYPE") |"
+            echo "| Directory | \`$(clean "$DIRECTORY")\` |"
+            echo "| Version | $(clean "$PREVIOUS") -> $(clean "$NEW") |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the app secrets
+        id: app
+        env:
+          APP_ID: ${{ secrets.app-id }}
+          APP_PRIVATE_KEY: ${{ secrets.app-private-key }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::app-id or app-private-key is empty, so auto-merge was not enabled. Store CI_APP_ID and CI_APP_PRIVATE_KEY as Dependabot secrets."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the app token
+        id: token
+        if: steps.app.outputs.ready == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          # GitHub accepts the app ID as well as the client ID here.
+          client-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+          # github-actions updates change workflow files.
+          permission-workflows: write
+
+      - name: Enable auto-merge
+        if: steps.app.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
