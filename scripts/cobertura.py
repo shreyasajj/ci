@@ -30,6 +30,10 @@ class FileCoverage:
         self.functions_total += other.functions_total
 
 
+class CoberturaError(ValueError):
+    """The Cobertura file is missing or is not valid XML."""
+
+
 def _hits(line: ET.Element) -> int:
     try:
         return int(float(line.get("hits", "0")))
@@ -37,34 +41,56 @@ def _hits(line: ET.Element) -> int:
         return 0
 
 
-def _class_coverage(cls: ET.Element, path: str) -> FileCoverage:
-    fc = FileCoverage(path)
-    lines = cls.find("lines")
-    for line in lines if lines is not None else ():
-        fc.lines_total += 1
-        if _hits(line) > 0:
-            fc.lines_covered += 1
-        match = _CONDITION.search(line.get("condition-coverage", ""))
-        if line.get("branch") == "true" and match:
-            fc.branches_covered += int(match.group(1))
-            fc.branches_total += int(match.group(2))
-    methods = cls.find("methods")
-    for method in methods if methods is not None else ():
-        fc.functions_total += 1
-        if any(_hits(line) > 0 for line in method.iter("line")):
-            fc.functions_covered += 1
-    return fc
+class _FileAccumulator:
+    """Collects the classes of one file, counting each line and function once."""
+
+    def __init__(self) -> None:
+        # line number -> [hits, branches_covered, branches_total]
+        self.lines: dict[str, list[int]] = {}
+        # (name, signature) -> covered
+        self.functions: dict[tuple[str, str], bool] = {}
+
+    def add_class(self, cls: ET.Element) -> None:
+        lines = cls.find("lines")
+        for line in lines if lines is not None else ():
+            covered = total_ = 0
+            match = _CONDITION.search(line.get("condition-coverage", ""))
+            if line.get("branch") == "true" and match:
+                covered, total_ = int(match.group(1)), int(match.group(2))
+            entry = self.lines.setdefault(line.get("number", ""), [0, 0, 0])
+            entry[0] = max(entry[0], _hits(line))
+            if covered > entry[1] or (covered == entry[1] and total_ > entry[2]):
+                entry[1], entry[2] = covered, total_
+        methods = cls.find("methods")
+        for method in methods if methods is not None else ():
+            key = (method.get("name", ""), method.get("signature", ""))
+            hit = any(_hits(line) > 0 for line in method.iter("line"))
+            self.functions[key] = self.functions.get(key, False) or hit
+
+    def result(self, path: str) -> FileCoverage:
+        return FileCoverage(
+            path,
+            lines_covered=sum(1 for e in self.lines.values() if e[0] > 0),
+            lines_total=len(self.lines),
+            branches_covered=sum(e[1] for e in self.lines.values()),
+            branches_total=sum(e[2] for e in self.lines.values()),
+            functions_covered=sum(self.functions.values()),
+            functions_total=len(self.functions),
+        )
 
 
 def parse_cobertura(path: Path) -> dict[str, FileCoverage]:
-    """Return coverage keyed by class `filename`; classes of one file are summed."""
-    files: dict[str, FileCoverage] = {}
-    for cls in ET.parse(path).getroot().iter("class"):
+    """Return coverage keyed by class `filename`; classes of one file are merged."""
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as exc:
+        raise CoberturaError(f"cannot read Cobertura file {path}: {exc}") from exc
+    accumulators: dict[str, _FileAccumulator] = {}
+    for cls in root.iter("class"):
         filename = cls.get("filename")
-        if not filename:
-            continue
-        files.setdefault(filename, FileCoverage(filename)).add(_class_coverage(cls, filename))
-    return files
+        if filename:
+            accumulators.setdefault(filename, _FileAccumulator()).add_class(cls)
+    return {name: acc.result(name) for name, acc in accumulators.items()}
 
 
 def total(files: Iterable[FileCoverage]) -> FileCoverage:

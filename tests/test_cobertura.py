@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from cobertura import FileCoverage, parse_cobertura, total
+import pytest
+from cobertura import CoberturaError, FileCoverage, parse_cobertura, total
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cobertura"
 
@@ -66,3 +67,17 @@ def test_total_of_empty_is_zero():
     result = total([])
     assert result.path == "(total)"
     assert as_tuple(result) == (0, 0, 0, 0, 0, 0)
+
+
+def test_overlapping_lines_across_classes_counted_once():
+    files = parse_cobertura(FIXTURES / "overlapping_lines.xml")
+    # Lines 1 and 2 appear in both classes: max hits wins, the better
+    # condition-coverage wins, and method run()/() is one function.
+    assert as_tuple(files["src/Outer.java"]) == (3, 4, 1, 2, 1, 1)
+
+
+@pytest.mark.parametrize("name", ["empty.xml", "missing.xml"])
+def test_malformed_input_raises_with_path(name):
+    path = FIXTURES / name
+    with pytest.raises(CoberturaError, match=name):
+        parse_cobertura(path)
