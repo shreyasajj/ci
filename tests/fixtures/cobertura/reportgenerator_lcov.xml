@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">
+<coverage line-rate="0.3333333333333333" branch-rate="0.25" lines-covered="2" lines-valid="6" branches-covered="1" branches-valid="4" complexity="NaN" version="0" timestamp="1796263869">
+  <sources />
+  <packages>
+    <package name="Default" line-rate="0.3333333333333333" branch-rate="0.25" complexity="NaN">
+      <classes>
+        <class name="src/math.js" filename="src/math.js" line-rate="0.4" branch-rate="0.25" complexity="NaN">
+          <methods>
+            <method name="add" signature="" line-rate="1" branch-rate="1" complexity="NaN">
+              <lines>
+                <line number="2" hits="1" branch="false" />
+              </lines>
+            </method>
+            <method name="sign" signature="" line-rate="0.3333333333333333" branch-rate="0.25" complexity="NaN">
+              <lines>
+                <line number="5" hits="1" branch="true" condition-coverage="50% (1/2)" />
+                <line number="6" hits="0" branch="true" condition-coverage="0% (0/2)" />
+                <line number="7" hits="0" branch="false" />
+              </lines>
+            </method>
+            <method name="unused" signature="" line-rate="0" branch-rate="1" complexity="NaN">
+              <lines>
+                <line number="10" hits="0" branch="false" />
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="2" hits="1" branch="false" />
+            <line number="5" hits="1" branch="true" condition-coverage="50% (1/2)" />
+            <line number="6" hits="0" branch="true" condition-coverage="0% (0/2)" />
+            <line number="7" hits="0" branch="false" />
+            <line number="10" hits="0" branch="false" />
+          </lines>
+        </class>
+        <class name="src/never.js" filename="src/never.js" line-rate="0" branch-rate="1" complexity="NaN">
+          <methods>
+            <method name="never" signature="" line-rate="0" branch-rate="1" complexity="NaN">
+              <lines>
+                <line number="2" hits="0" branch="false" />
+              </lines>
+            </method>
+          </methods>
+          <lines>
+            <line number="2" hits="0" branch="false" />
+          </lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>
