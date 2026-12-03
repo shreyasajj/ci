@@ -25,7 +25,7 @@ DASH = "–"
 NO_DATA = "no coverage data"
 UNREADABLE = "unreadable coverage data"
 ARTIFACT = re.compile(r"ci-tests-(unit|component|integration)-.+")
-BAD_NEEDS = ("failure", "cancelled")
+OK_NEEDS = ("success", "skipped")
 
 Coverage = dict[str, FileCoverage]
 
@@ -88,7 +88,13 @@ def _summary_table(
     for level in LEVELS:
         result = tests.get(level)
         if result is None:
-            out.append(f"| {level} | {ABSENT} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} | {DASH} |")
+            lines = DASH
+            if level in gates:
+                reasons.append(f"{level} gate is set but there are no {level} test results")
+            if level in unreadable:
+                lines = UNREADABLE
+                reasons.append(f"{level} coverage data is unreadable")
+            out.append(f"| {level} | {ABSENT} | {DASH} | {DASH} | {DASH} | {lines} | {DASH} | {DASH} |")
             continue
         if not result.ok:
             reasons.append(f"{level} tests failed")
@@ -155,20 +161,12 @@ def _combined_row(cov: Coverage | None, unreadable: bool, gates: dict[str, float
 
 
 def _jobs(needs: dict[str, str], reasons: list[str]) -> list[str]:
-    if all(result in ("success", "skipped") for result in needs.values()):
+    if all(result in OK_NEEDS for result in needs.values()):
         return []
     out = ["", "### Jobs", "", "| Job | Result |", "| --- | --- |"]
     for job, result in needs.items():
-        icon = (
-            "❌"
-            if result in BAD_NEEDS
-            else "⏭️"
-            if result == "skipped"
-            else "✅"
-            if result == "success"
-            else "❔"
-        )
-        if result in BAD_NEEDS:
+        icon = "⏭️" if result == "skipped" else "✅" if result == "success" else "❌"
+        if result not in OK_NEEDS:
             reasons.append(f"job {' '.join(job.split())}: {result}")
         out.append(f"| {cell(job)} | {icon} {cell(result)} |")
     return out
@@ -202,10 +200,12 @@ def _level_section(level: str, result: LevelResult) -> list[str]:
         "| Test | Passed | Failed | Skipped | Time |",
         "| --- | ---: | ---: | ---: | ---: |",
     ]
-    for row in result.rows:
+    for row in result.rows[:MAX_FILES]:
         out.append(
             f"| {cell(row.key)}{_row_note(row)} | {row.passed} | {row.failed} | {row.skipped} | {_time(row.time)} |"
         )
+    if len(result.rows) > MAX_FILES:
+        out += ["", f"… and {len(result.rows) - MAX_FILES} more rows not shown"]
     out += _case_section("Failed", result.failed)
     out += _case_section("Skipped", result.skipped)
     return out
@@ -265,6 +265,8 @@ def normalise_path(path: str, root: str) -> str:
     for base in {root.replace("\\", "/").rstrip("/"), os.path.realpath(root).replace("\\", "/").rstrip("/")}:
         if slashed.startswith(base + "/"):
             return slashed[len(base) + 1 :]
+    while slashed.startswith("./"):
+        slashed = slashed[2:]
     return slashed
 
 

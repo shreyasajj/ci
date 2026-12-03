@@ -309,7 +309,35 @@ def test_cli_needs_plain_string_values(tmp_path, capsys):
             '{"a": "failure", "b": {}}',
         ]
     )
-    assert code == 1 and "| b | ❔ unknown |" in capsys.readouterr().out
+    assert code == 1 and "| b | ❌ unknown |" in capsys.readouterr().out
+
+
+def test_unknown_need_results_fail_closed():
+    md, reasons = run(needs={"a": "unknown", "b": "None", "c": "weird"})
+    assert reasons == ["job a: unknown", "job b: None", "job c: weird"]
+    assert "| c | ❌ weird |" in md
+
+
+def test_gate_on_absent_level_fails():
+    _, reasons = run(gates={"component": 90})
+    assert reasons == ["component gate is set but there are no component test results"]
+
+
+def test_unreadable_coverage_for_absent_level_reported():
+    md, reasons = run(unreadable=["component"])
+    assert reasons == ["component coverage data is unreadable"]
+    assert "| component | ⏭️ not in this repository | – | – | – | unreadable coverage data |" in md
+
+
+def test_level_rows_capped():
+    rows = [Row(f"r{i:04}", 1, 0, 0, None) for i in range(503)]
+    md, _ = run(tests={"unit": LevelResult("unit", rows=rows)})
+    assert md.count("| r0") == 500 and "and 3 more rows not shown" in md
+
+
+def test_leading_dot_slash_normalised():
+    assert normalise_path("./src/a.py", "/ws") == "src/a.py"
+    assert list(normalise({**cov("./a.py"), **cov("a.py")}, "/ws")) == ["a.py"]
 
 
 def test_levels_constant():
