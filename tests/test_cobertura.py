@@ -81,3 +81,25 @@ def test_malformed_input_raises_with_path(name):
     path = FIXTURES / name
     with pytest.raises(CoberturaError, match=name):
         parse_cobertura(path)
+
+
+def test_unparseable_hits_count_as_uncovered(tmp_path):
+    xml = tmp_path / "c.xml"
+    xml.write_text(
+        '<coverage><packages><package><classes><class filename="a.py"><lines>'
+        '<line number="1" hits="lots"/><line number="2" hits="3"/>'
+        "</lines></class></classes></package></packages></coverage>"
+    )
+    fc = parse_cobertura(xml)["a.py"]
+    assert (fc.lines_covered, fc.lines_total) == (1, 2)
+
+
+def test_class_without_filename_is_ignored(tmp_path):
+    xml = tmp_path / "c.xml"
+    xml.write_text(
+        '<coverage><packages><package><classes><class name="anon"><lines>'
+        '<line number="1" hits="1"/></lines></class>'
+        '<class filename="b.py"><lines><line number="1" hits="1"/></lines></class>'
+        "</classes></package></packages></coverage>"
+    )
+    assert list(parse_cobertura(xml)) == ["b.py"]
