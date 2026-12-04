@@ -63,14 +63,18 @@ def next_version(latest: Version | None, commits: list[Commit], initial: Version
     return major, minor, patch + 1
 
 
-def notes(commits: list[Commit]) -> str:
+NOTES_LIMIT = 200
+
+
+def notes(commits: list[Commit], limit: int = NOTES_LIMIT) -> str:
+    """Group commit subjects by kind; past `limit` commits keep the newest (git log lists them first)."""
     sections: dict[str, list[str]] = {
         "Breaking changes": [],
         "Features": [],
         "Fixes": [],
         "Other": [],
     }
-    for c in commits:
+    for c in commits[:limit]:
         m = _SUBJECT.match(c.subject)
         if _kind(c) == "major":
             title = "Breaking changes"
@@ -81,7 +85,10 @@ def notes(commits: list[Commit]) -> str:
         else:
             title = "Other"
         sections[title].append(f"- {c.subject} ({c.sha[:7]})")
-    return "\n\n".join(f"### {t}\n" + "\n".join(lines) for t, lines in sections.items() if lines)
+    text = "\n\n".join(f"### {t}\n" + "\n".join(lines) for t, lines in sections.items() if lines)
+    if len(commits) > limit:
+        text += f"\n\n… and {len(commits) - limit} more commits"
+    return text
 
 
 class GitError(Exception):

@@ -341,7 +341,8 @@ hand-made tag.
    conventional prefix. With no tag yet, the version is `initial-version` (default `0.1.0`): set it
    to continue from the repository's current version. With no commits since the latest tag (a
    re-run of an already released commit), `release` is `"false"` and nothing is built or published.
-   The notes list the commit subjects grouped under Breaking changes, Features, Fixes and Other.
+   The notes list the commit subjects grouped under Breaking changes, Features, Fixes and Other,
+   at most 200 of them (the newest), followed by "… and N more commits" when there are more.
 2. The caller's own `build` job builds the assets with that version and uploads them as artifacts
    named `release-*`.
 3. `publish.yml` tags `vX.Y.Z` at the commit and creates the GitHub release with every `release-*`

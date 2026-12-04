@@ -76,6 +76,26 @@ def test_notes_sections():
     assert "### Fixes" not in notes([c("feat: a")])
 
 
+def test_notes_keep_all_commits_up_to_the_cap():
+    commits = [c(f"fix: f{i}", sha=f"{i:07d}aaa") for i in range(200)]
+    text = notes(commits)
+    assert text.count("\n- ") + text.startswith("- ") == 200
+    assert "more commits" not in text
+
+
+def test_notes_cap_keeps_the_newest_commits():
+    # git log lists the newest commit first.
+    commits = [c(f"feat: n{i}", sha=f"{i:07d}aaa") for i in range(150)]
+    commits += [c(f"fix: o{i}", sha=f"{i:07d}bbb") for i in range(100)]
+    text = notes(commits)
+    lines = [line for line in text.splitlines() if line.startswith("- ")]
+    assert len(lines) == 200
+    assert "- feat: n0 (0000000)" in text
+    assert "- fix: o49 (0000049)" in text
+    assert "fix: o50 " not in text
+    assert text.endswith("\n\n… and 50 more commits")
+
+
 def git(repo, *args):
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout
 
@@ -112,6 +132,38 @@ def test_cli_in_temp_repo(tmp_path, monkeypatch):
     assert "notes<<" in text
     assert "- feat: x (" in text
     assert "fix: first" not in text
+
+
+def add_commits(repo, subjects):
+    """Append one empty commit per subject to HEAD (oldest first) in a single git call."""
+    parent = git(repo, "rev-parse", "HEAD").strip()
+    stream = []
+    for i, subject in enumerate(subjects):
+        msg = subject.encode()
+        stream.append(
+            f"commit refs/heads/main\nmark :{i + 1}\ncommitter T <t@example.com> {1700000000 + i} +0000\n"
+        )
+        stream.append(f"data {len(msg)}\n{subject}\n")
+        stream.append(f"from {parent}\n\n" if i == 0 else f"from :{i}\n\n")
+    subprocess.run(
+        ["git", "fast-import", "--quiet", "--force"], cwd=repo, check=True, input="".join(stream), text=True
+    )
+    git(repo, "checkout", "-q", "-B", "main", "refs/heads/main")
+
+
+@pytest.mark.parametrize("tagged", [False, True])
+def test_cli_caps_release_notes(tmp_path, monkeypatch, tagged):
+    repo = make_repo(tmp_path)
+    git(repo, "commit", "-q", "--allow-empty", "-m", "fix: base")
+    if tagged:
+        git(repo, "tag", "v1.0.0")
+    add_commits(repo, [f"fix: c{i}" for i in range(1, 251)])
+    code, text = run_cli(repo, tmp_path, monkeypatch)
+    assert code == 0
+    assert "- fix: c250 (" in text and "- fix: c51 (" in text
+    assert "fix: c50 " not in text and "fix: base" not in text
+    more = 51 if not tagged else 50
+    assert f"\n\n… and {more} more commits\n" in text
 
 
 def test_cli_head_already_tagged_writes_release_false(tmp_path, monkeypatch):
