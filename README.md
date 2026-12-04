@@ -739,7 +739,8 @@ Runs named checks and writes the lint table.
 What `report.yml` runs; inputs `title`, `gates` and `needs` (default `{}`) as in report.yml. Needs
 `actions: read` to list and download the run's artifacts. It lists them through the REST API and
 downloads them by id, so each lands in `<dir>/<artifact>/` (download-artifact with a pattern
-extracts a lone match straight into `<dir>`).
+extracts a lone match straight into `<dir>`). An artifact it listed whose folder is missing after
+the download fails the report.
 
 ### python-setup, node-setup, gradle-setup, job-env
 
@@ -779,6 +780,14 @@ What next-version.yml and publish.yml run. `next-version` needs a full clone (`f
 `publish-release` has the inputs of publish.yml plus `token` (default `github.token`, needs
 contents write) and the output `published` (`"false"` when a newer commit is on the default branch).
 
+### release-artifacts
+
+What `publish-release` uses to download the run's `release-*` artifacts into `<path>/<artifact>/`
+(input `path`, default `release`), for one artifact as for several. Listing the artifacts to
+download them by id, as the report does, needs `actions: read`, which publish jobs are not given;
+so it uploads a `release-ci-layout-marker` artifact (kept one day) to make download-artifact see at
+least two, then removes it and fails on any file or folder outside a `release-*` folder.
+
 ## Developing this repository
 
 ```
@@ -800,5 +809,6 @@ commit SHA with the version in a comment and must run on node24 (or be composite
 ref and still require a SHA for every other action. This repository's own `ci.yml` runs all of the
 above, the example projects in `examples/` through each language workflow, and the report with
 `combined=100`. `selftest-single.yml` runs on pull requests with only the Python example's unit
-level, so its report has exactly one test and one coverage artifact. Commit messages follow Conventional Commits: they decide the next version. See
-`AGENTS.md`.
+level, so its report has exactly one test and one coverage artifact, and checks the
+`release-artifacts` download with one release artifact and with two (it publishes nothing).
+Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.
