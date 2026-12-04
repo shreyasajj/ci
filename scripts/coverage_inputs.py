@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
 from pathlib import Path
 
 # Root elements of the XML coverage formats ReportGenerator reads: Cobertura, Clover and NCover
@@ -53,31 +54,38 @@ def check_file(path: Path) -> str | None:
     return "no SF: record"
 
 
-def check_dir(directory: Path) -> tuple[list[str], list[str]]:
+def check_dir(directory: Path, planned: Iterable[str] = ()) -> tuple[list[str], list[str]]:
     """The coverage keys that must count as failed, and one error per bad file.
 
     Every entry of directory must be a ci-coverage-<level>-<id> folder holding only files (the
     layout the merges read). Anything else, such as the files of a lone artifact extracted
     straight into directory, fails combined (and the level, for a folder inside an artifact).
+    A planned artifact (artifact_plan.py) whose folder is missing fails its level and combined.
     """
     bad_levels: set[str] = set()
     errors: list[str] = []
+    for name in planned:
+        if not (directory / name).is_dir():
+            errors.append(f"artifact {name!r} was planned but its folder is missing after the download")
+            match = ARTIFACT.fullmatch(name)
+            if match:
+                bad_levels.add(match.group(1))
     entries = sorted(directory.iterdir()) if directory.is_dir() else []
     for entry in entries:
         match = ARTIFACT.fullmatch(entry.name)
         if not match or not entry.is_dir():
             kind = "folder" if entry.is_dir() else "file"
-            errors.append(f"unexpected {kind} {entry.name} in the downloaded coverage: {LAYOUT}")
+            errors.append(f"unexpected {kind} {entry.name!r} in the downloaded coverage: {LAYOUT}")
             continue
         for file in sorted(entry.iterdir()):
             if file.is_file():
                 reason = check_file(file)
                 if reason is None:
                     continue
-                errors.append(f"coverage file {entry.name}/{file.name} is not usable: {reason}")
+                errors.append(f"coverage file {f'{entry.name}/{file.name}'!r} is not usable: {reason}")
             else:
                 errors.append(
-                    f"unexpected folder {entry.name}/{file.name} in the downloaded coverage: {LAYOUT}"
+                    f"unexpected folder {f'{entry.name}/{file.name}'!r} in the downloaded coverage: {LAYOUT}"
                 )
             bad_levels.add(match.group(1))
     failed = [level for level in LEVELS if level in bad_levels]
@@ -88,8 +96,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dir", required=True, type=Path, help="the downloaded coverage artifacts")
     parser.add_argument("--output", default=os.environ.get("GITHUB_OUTPUT"), help="default: $GITHUB_OUTPUT")
+    parser.add_argument(
+        "--artifacts", default="", help="newline list of the planned artifact names (artifact_plan.py)"
+    )
     args = parser.parse_args(argv)
-    failed, errors = check_dir(args.dir)
+    planned = [name.strip() for name in args.artifacts.splitlines() if name.strip()]
+    failed, errors = check_dir(args.dir, planned)
     for error in errors:
         print(f"::error::{escape(error)}", file=sys.stderr)
     line = f"failed={','.join(failed)}\n"

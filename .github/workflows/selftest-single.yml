@@ -40,3 +40,56 @@ jobs:
       gates: |
         unit=60
         combined=60
+
+  # publish-release's download (actions/release-artifacts) with one release artifact, then two.
+  # It downloads and checks only; nothing is tagged or released.
+  release-layout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make the release files
+        run: |
+          mkdir -p "$RUNNER_TEMP/one" "$RUNNER_TEMP/two"
+          echo one > "$RUNNER_TEMP/one/one.txt"
+          echo two > "$RUNNER_TEMP/two/two.txt"
+      - name: Upload one release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-selftest-one
+          path: ${{ runner.temp }}/one
+          retention-days: 1
+          overwrite: true
+      - name: Download one release artifact
+        uses: ./actions/release-artifacts
+        with:
+          path: ${{ github.workspace }}/release-1
+      # A re-run also sees the artifacts of earlier attempts, so the exact listing is checked on the
+      # first attempt only.
+      - name: Check one release artifact
+        run: |
+          test -f release-1/release-selftest-one/one.txt
+          if [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            [ "$(find release-1 -mindepth 1 -maxdepth 1 -printf '%f ')" = "release-selftest-one " ]
+          fi
+      - name: Upload a second release artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-selftest-two
+          path: ${{ runner.temp }}/two
+          retention-days: 1
+          overwrite: true
+      - name: Download two release artifacts
+        uses: ./actions/release-artifacts
+        with:
+          path: ${{ github.workspace }}/release-n
+      - name: Check two release artifacts
+        run: |
+          test -f release-n/release-selftest-one/one.txt
+          test -f release-n/release-selftest-two/two.txt
+          [ "$(find release-n -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" = "release-selftest-one release-selftest-two " ]

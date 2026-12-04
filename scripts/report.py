@@ -340,14 +340,21 @@ def declared_levels(needs: dict) -> tuple[dict[str, list[str]], list[str]]:
     return expected, problems
 
 
-def _load_tests(results: Path, root: str) -> tuple[dict[str, LevelResult | None], list[str]]:
-    """The results of each level, and one problem per entry that is not a test artifact folder.
+def _load_tests(
+    results: Path, root: str, planned: Iterable[str] = ()
+) -> tuple[dict[str, LevelResult | None], list[str]]:
+    """The results of each level, and one problem per entry that is not a test artifact folder
+    and per planned artifact whose folder is missing (download-artifact only warns about those).
 
     Anything else, such as the files of a lone artifact extracted straight into results, would
     otherwise be ignored and its level reported as not in this repository.
     """
     grouped: dict[str, list[Path]] = {level: [] for level in LEVELS}
-    problems: list[str] = []
+    problems = [
+        f"artifact {name!r} was planned but its folder is missing after the download"
+        for name in planned
+        if not (results / name).is_dir()
+    ]
     if results.is_dir():
         for sub in sorted(results.iterdir()):
             match = ARTIFACT.fullmatch(sub.name)
@@ -385,6 +392,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--coverage-failed", default="", help="comma separated coverage keys whose merge failed"
     )
+    parser.add_argument(
+        "--artifacts", default="", help="newline list of the planned test artifact names (artifact_plan.py)"
+    )
     parser.add_argument("--root", default=os.environ.get("GITHUB_WORKSPACE") or os.getcwd())
     args = parser.parse_args(argv)
     try:
@@ -403,7 +413,8 @@ def main(argv: list[str] | None = None) -> int:
         for job, info in raw.items()
     }
     coverage, unreadable = _load_coverage(args.coverage, args.root)
-    tests, layout = _load_tests(args.results, args.root)
+    planned = [name.strip() for name in args.artifacts.splitlines() if name.strip()]
+    tests, layout = _load_tests(args.results, args.root, planned)
     expected, declared = declared_levels(raw)
     markdown, reasons = render(
         args.title, tests, coverage, gates, needs, unreadable, merge_failed, expected, [*layout, *declared]

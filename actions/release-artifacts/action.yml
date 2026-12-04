@@ -1,0 +1,44 @@
+name: Release artifacts
+description: >-
+  Download every release-* artifact of the run into <path>/<artifact>/, the same for one artifact
+  as for several. publish-release runs it; it needs no permission beyond the job's own token.
+inputs:
+  path:
+    description: Directory to download into.
+    default: release
+runs:
+  using: composite
+  steps:
+    # download-artifact extracts a lone matching artifact straight into `path`, several into
+    # `path/<name>/`. The report lists the run's artifacts and downloads them by id instead, but
+    # listing needs `actions: read`, which publish jobs don't have. So a marker artifact makes sure
+    # at least two match; scripts/release_layout.py removes it and checks the layout.
+    - name: Prepare the layout marker
+      id: marker
+      shell: bash
+      run: |
+        dir="$RUNNER_TEMP/ci-release-layout-marker"
+        mkdir -p "$dir"
+        echo "Makes download-artifact keep each release artifact in its own folder." > "$dir/ci-release-layout-marker"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+    - name: Upload the layout marker
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-ci-layout-marker
+        path: ${{ steps.marker.outputs.dir }}
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
+
+    - name: Download release artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: release-*
+        path: ${{ inputs.path }}
+
+    - name: Check the layout
+      shell: bash
+      env:
+        DIR: ${{ inputs.path }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/release_layout.py" --dir "$DIR"

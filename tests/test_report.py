@@ -539,3 +539,15 @@ def test_cli_declared_level_without_artifacts_fails(tmp_path, capsys):
     needs = json.dumps({"ci": {"result": "success", "outputs": {"test-levels": "unit,bogus"}}})
     assert run_cli(tmp_path / "res", tmp_path / "cov", "--needs", needs) == 1
     assert "::error::job ci declares an unknown test level 'bogus'" in capsys.readouterr().err
+
+
+def test_cli_planned_artifact_missing_fails(tmp_path, capsys):
+    res = tmp_path / "res"
+    make_artifact(res, "ci-tests-unit-a", "pytest/junit.xml")
+    planned = "ci-tests-unit-a\n\n ci-tests-unit-b \n"
+    assert run_cli(res, tmp_path / "cov", "--artifacts", planned) == 1
+    out, err = capsys.readouterr()
+    message = "artifact 'ci-tests-unit-b' was planned but its folder is missing after the download"
+    assert f"::error::{message}" in err
+    assert f"- {message}" in out
+    assert "'ci-tests-unit-a'" not in err
