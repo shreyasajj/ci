@@ -27,7 +27,11 @@ jobs:
       contents: read
     uses: shreyasajj/ci/.github/workflows/python.yml@latest
     with:
-      install: pip install -e ".[test]"
+      # requirements-test.txt is generated from requirements-test.in with
+      # `pip-compile --generate-hashes`, so every package is pinned and new releases arrive only
+      # through Dependabot, after its cooldown. The project itself is installed without its
+      # dependencies, which the lock file already holds.
+      install: pip install -r requirements-test.txt && pip install --no-deps -e .
       source: src/my_package
       unit: tests/unit
       integration: tests/integration
@@ -70,7 +74,8 @@ jobs:
       - name: Set up Python
         uses: shreyasajj/ci/actions/python-setup@latest
         with:
-          install: python -m pip install build
+          # requirements-build.txt pins build with hashes (pip-compile, like requirements-test.txt).
+          install: python -m pip install -r requirements-build.txt
       # The version goes into the built files only; it is never committed. Needs a static
       # `version = "..."` line in pyproject.toml's [project] table; only that line is rewritten.
       - name: Build

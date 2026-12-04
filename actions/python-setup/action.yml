@@ -62,8 +62,29 @@ runs:
           echo "::error::coverage-source must name at least one path"
           exit 1
         fi
-        # pip leaves a pytest-cov the install step already pinned alone.
-        python -m pip install pytest-cov
+        # Install only what the project's install step did not, at the versions pinned in
+        # requirements-cov.txt (updated by Dependabot), so a project's own pins win and nothing
+        # newer than the pins is fetched.
+        missing=()
+        while read -r pin; do
+          missing+=("$pin")
+        done < <(python - "$GITHUB_ACTION_PATH/requirements-cov.txt" <<'PY'
+        import importlib.metadata
+        import sys
+
+        for line in open(sys.argv[1], encoding="utf-8"):
+            pin = line.split("#", 1)[0].strip()
+            if not pin:
+                continue
+            try:
+                importlib.metadata.version(pin.split("==", 1)[0])
+            except importlib.metadata.PackageNotFoundError:
+                print(pin)
+        PY
+        )
+        if [ "${#missing[@]}" -gt 0 ]; then
+          python -m pip install "${missing[@]}"
+        fi
         args=()
         for path in "${paths[@]}"; do
           args+=("$(printf -- '--cov=%q' "$path")")
