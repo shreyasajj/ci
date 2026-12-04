@@ -20,6 +20,7 @@ from pathlib import Path
 XML_ROOTS = frozenset({"coverage", "report", "CoverageSession", "Root", "CoverageDSPriv", "results"})
 ARTIFACT = re.compile(r"ci-coverage-(unit|component|integration)-.+")
 LEVELS = ("unit", "component", "integration")
+LAYOUT = "every coverage artifact must be in its own ci-coverage-<level>-<id> folder"
 NO_JSON = "ReportGenerator cannot read JSON coverage; use an lcov or cobertura reporter"
 
 
@@ -53,18 +54,31 @@ def check_file(path: Path) -> str | None:
 
 
 def check_dir(directory: Path) -> tuple[list[str], list[str]]:
-    """The coverage keys that must count as failed, and one error per bad file."""
+    """The coverage keys that must count as failed, and one error per bad file.
+
+    Every entry of directory must be a ci-coverage-<level>-<id> folder holding only files (the
+    layout the merges read). Anything else, such as the files of a lone artifact extracted
+    straight into directory, fails combined (and the level, for a folder inside an artifact).
+    """
     bad_levels: set[str] = set()
     errors: list[str] = []
-    for file in sorted(directory.glob("*/*")):
-        if not file.is_file():
+    entries = sorted(directory.iterdir()) if directory.is_dir() else []
+    for entry in entries:
+        match = ARTIFACT.fullmatch(entry.name)
+        if not match or not entry.is_dir():
+            kind = "folder" if entry.is_dir() else "file"
+            errors.append(f"unexpected {kind} {entry.name} in the downloaded coverage: {LAYOUT}")
             continue
-        reason = check_file(file)
-        if reason is None:
-            continue
-        errors.append(f"coverage file {file.parent.name}/{file.name} is not usable: {reason}")
-        match = ARTIFACT.fullmatch(file.parent.name)
-        if match:
+        for file in sorted(entry.iterdir()):
+            if file.is_file():
+                reason = check_file(file)
+                if reason is None:
+                    continue
+                errors.append(f"coverage file {entry.name}/{file.name} is not usable: {reason}")
+            else:
+                errors.append(
+                    f"unexpected folder {entry.name}/{file.name} in the downloaded coverage: {LAYOUT}"
+                )
             bad_levels.add(match.group(1))
     failed = [level for level in LEVELS if level in bad_levels]
     return (failed + ["combined"]) if errors else failed, errors

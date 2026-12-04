@@ -21,6 +21,7 @@ MAX_LIST = 50
 MAX_FILES = 500
 MAX_MESSAGE = 300
 ABSENT = "⏭️ not in this repository"
+NO_RESULTS = "❌ no test results"
 DASH = "–"
 NO_DATA = "no coverage data"
 UNREADABLE = "unreadable coverage data"
@@ -28,6 +29,9 @@ MERGE_FAILED = "⚠️ coverage merge failed or input unusable"
 INCOMPLETE = " (coverage incomplete: level failed)"
 ARTIFACT = re.compile(r"ci-tests-(unit|component|integration)-.+")
 OK_NEEDS = ("success", "skipped")
+# A needed job lists the levels it ran in this output (python.yml, node.yml and gradle.yml do).
+LEVELS_OUTPUT = "test-levels"
+LAYOUT = "every test artifact must be in its own ci-tests-<level>-<id> folder"
 
 Coverage = dict[str, FileCoverage]
 # coverage key -> (cell text, failure reason) for coverage that cannot be trusted
@@ -83,6 +87,7 @@ def _summary_table(
     coverage: dict[str, Coverage | None],
     broken: Broken,
     gates: dict[str, float],
+    expected: dict[str, list[str]],
     reasons: list[str],
 ) -> list[str]:
     out = [
@@ -93,12 +98,17 @@ def _summary_table(
         result = tests.get(level)
         if result is None:
             lines = DASH
+            status = ABSENT
+            if level in expected:
+                status = NO_RESULTS
+                jobs = ", ".join(expected[level])
+                reasons.append(f"job {jobs} ran {level} tests, but the report found no {level} test results")
             if level in gates:
                 reasons.append(f"{level} gate is set but there are no {level} test results")
             if level in broken:
                 lines, reason = broken[level]
                 reasons.append(reason)
-            out.append(f"| {level} | {ABSENT} | {DASH} | {DASH} | {DASH} | {lines} | {DASH} | {DASH} |")
+            out.append(f"| {level} | {status} | {DASH} | {DASH} | {DASH} | {lines} | {DASH} | {DASH} |")
             continue
         if not result.ok:
             reasons.append(f"{level} tests failed")
@@ -182,6 +192,18 @@ def _jobs(needs: dict[str, str], reasons: list[str]) -> list[str]:
     return out
 
 
+def _problems(problems: list[str], reasons: list[str]) -> list[str]:
+    if not problems:
+        return []
+    reasons.extend(problems)
+    lines = cap_lines(
+        [f"- {cell(problem)}" for problem in problems],
+        MAX_LIST,
+        f"… and {len(problems) - MAX_LIST} more not shown",
+    )
+    return ["", "### Problems", "", *lines]
+
+
 def _case_lines(cases: list[TestCase]) -> list[str]:
     lines = []
     for case in cases:
@@ -253,17 +275,22 @@ def render(
     needs: dict[str, str],
     unreadable: Iterable[str] = (),
     merge_failed: Iterable[str] = (),
+    expected: dict[str, list[str]] | None = None,
+    problems: Iterable[str] = (),
 ) -> tuple[str, list[str]]:
     """Return the Markdown report and the failure reasons (empty means pass).
 
     `unreadable` names the coverage keys whose Cobertura file could not be parsed and
     `merge_failed` those whose coverage merge failed; both fail the report, gate or not.
+    `expected` maps a level to the jobs that ran it: a level without results fails. Each of
+    `problems` (such as an unexpected download layout) fails the report.
     """
     reasons: list[str] = []
     out = [f"## {cell(title)}", ""]
     broken: Broken = {key: (UNREADABLE, f"{key} coverage data is unreadable") for key in unreadable}
     broken.update({key: (MERGE_FAILED, f"coverage merge failed for {key}") for key in merge_failed})
-    out += _summary_table(tests, coverage, broken, gates, reasons)
+    out += _summary_table(tests, coverage, broken, gates, expected or {}, reasons)
+    out += _problems(list(problems), reasons)
     out += _jobs(needs, reasons)
     for level in LEVELS:
         result = tests.get(level)
@@ -291,14 +318,46 @@ def normalise(files: Coverage, root: str) -> Coverage:
     return merged
 
 
-def _load_tests(results: Path, root: str) -> dict[str, LevelResult | None]:
+def declared_levels(needs: dict) -> tuple[dict[str, list[str]], list[str]]:
+    """The levels each successful needed job says it ran (its test-levels output), and problems.
+
+    The output is a comma separated list of levels; empty items are skipped.
+    """
+    expected: dict[str, list[str]] = {}
+    problems: list[str] = []
+    for job, info in needs.items():
+        if not isinstance(info, dict) or info.get("result") != "success":
+            continue
+        outputs = info.get("outputs")
+        value = outputs.get(LEVELS_OUTPUT) if isinstance(outputs, dict) else None
+        if not isinstance(value, str):
+            continue
+        for name in (part.strip() for part in value.split(",")):
+            if name in LEVELS:
+                expected.setdefault(name, []).append(str(job))
+            elif name:
+                problems.append(f"job {job} declares an unknown test level {name!r}")
+    return expected, problems
+
+
+def _load_tests(results: Path, root: str) -> tuple[dict[str, LevelResult | None], list[str]]:
+    """The results of each level, and one problem per entry that is not a test artifact folder.
+
+    Anything else, such as the files of a lone artifact extracted straight into results, would
+    otherwise be ignored and its level reported as not in this repository.
+    """
     grouped: dict[str, list[Path]] = {level: [] for level in LEVELS}
+    problems: list[str] = []
     if results.is_dir():
         for sub in sorted(results.iterdir()):
             match = ARTIFACT.fullmatch(sub.name)
             if match and sub.is_dir():
                 grouped[match.group(1)].append(sub)
-    return {level: load_level(level, dirs, root) if dirs else None for level, dirs in grouped.items()}
+            else:
+                kind = "folder" if sub.is_dir() else "file"
+                problems.append(f"unexpected {kind} {sub.name!r} in the downloaded test results: {LAYOUT}")
+    tests = {level: load_level(level, dirs, root) if dirs else None for level, dirs in grouped.items()}
+    return tests, problems
 
 
 def _load_coverage(directory: Path, root: str) -> tuple[dict[str, Coverage | None], list[str]]:
@@ -344,8 +403,10 @@ def main(argv: list[str] | None = None) -> int:
         for job, info in raw.items()
     }
     coverage, unreadable = _load_coverage(args.coverage, args.root)
+    tests, layout = _load_tests(args.results, args.root)
+    expected, declared = declared_levels(raw)
     markdown, reasons = render(
-        args.title, _load_tests(args.results, args.root), coverage, gates, needs, unreadable, merge_failed
+        args.title, tests, coverage, gates, needs, unreadable, merge_failed, expected, [*layout, *declared]
     )
     sys.stdout.write(markdown)
     for reason in reasons:

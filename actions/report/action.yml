@@ -15,17 +15,37 @@ inputs:
 runs:
   using: composite
   steps:
+    # download-artifact extracts a lone matching artifact straight into `path` and several into
+    # `path/<name>/`, so with a pattern the layout would depend on how many artifacts match. The
+    # report lists the run's artifacts itself and downloads them by id into a path where each one
+    # always ends up in `<dir>/<name>/` (scripts/artifact_plan.py).
+    - name: List artifacts
+      id: plan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        WORKSPACE: ${{ github.workspace }}
+      run: |
+        gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+          --jq '.artifacts[] | select(.expired | not) | "\(.id)\t\(.name)"' > "$RUNNER_TEMP/ci-artifacts.tsv"
+        python3 "$GITHUB_ACTION_PATH/../../scripts/artifact_plan.py" \
+          --listing "$RUNNER_TEMP/ci-artifacts.tsv" --dir "$WORKSPACE/.ci-report"
+
     - name: Download test results
+      if: steps.plan.outputs.tests-ids != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        pattern: ci-tests-*
-        path: ${{ github.workspace }}/.ci-report/tests
+        artifact-ids: ${{ steps.plan.outputs.tests-ids }}
+        path: ${{ steps.plan.outputs.tests-path }}
 
     - name: Download coverage
+      if: steps.plan.outputs.coverage-ids != ''
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        pattern: ci-coverage-*
-        path: ${{ github.workspace }}/.ci-report/coverage-in
+        artifact-ids: ${{ steps.plan.outputs.coverage-ids }}
+        path: ${{ steps.plan.outputs.coverage-path }}
 
     # ReportGenerator skips a file it cannot read and still succeeds, so every downloaded coverage
     # file is checked first; a bad one fails its level and combined through --coverage-failed.

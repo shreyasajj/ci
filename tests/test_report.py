@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from cobertura import FileCoverage
 from junit import LevelResult, Row, TestCase
-from report import LEVELS, main, normalise, normalise_path, parse_gates, render
+from report import LEVELS, declared_levels, main, normalise, normalise_path, parse_gates, render
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -288,6 +288,9 @@ def test_cli_end_to_end(tmp_path, capsys):
         assert fragment in out
     assert "::error::job lint: failure" in err
     assert "::error::unit coverage data is unreadable" in err
+    assert "::error::unexpected folder 'stray' in the downloaded test results" in err
+    assert "::error::unexpected file 'ci-tests-unit-file' in the downloaded test results" in err
+    assert "### Problems" in out
 
 
 def test_cli_passing_run(tmp_path, capsys):
@@ -441,3 +444,98 @@ def test_cli_test_rows_are_relative_and_carry_their_id(tmp_path, capsys):
     assert "| b: b/tests/x.test.js | 0 | 1 |" in out
     assert "- **a: tests/x.test.js** `t`: boom" in out
     assert "/ws/" not in out
+
+
+def run_cli(res, covdir, *extra):
+    return main(["--title", "T", "--results", str(res), "--coverage", str(covdir), "--root", "/ws", *extra])
+
+
+def test_cli_flat_layout_fails_closed(tmp_path, capsys):
+    # download-artifact puts the files of a lone matching artifact straight into the path.
+    res = tmp_path / "res"
+    make_artifact(tmp_path, "res", "pytest/junit.xml")
+    assert run_cli(res, tmp_path / "cov") == 1
+    out, err = capsys.readouterr()
+    assert "::error::unexpected file 'junit.xml' in the downloaded test results" in err
+    assert "::error::unexpected file 'outcome.json' in the downloaded test results" in err
+    assert "- unexpected file 'junit.xml' in the downloaded test results" in out
+
+
+def test_cli_single_artifact_is_reported(tmp_path, capsys):
+    res = tmp_path / "res"
+    artifact = res / "ci-tests-unit-unit"
+    artifact.mkdir(parents=True)
+    (artifact / "junit.xml").write_text(
+        '<testsuites><testsuite name="s"><testcase classname="t" name="a" file="tests/t.py"/>'
+        '<testcase classname="t" name="b" file="tests/t.py"/></testsuite></testsuites>'
+    )
+    (artifact / "outcome.json").write_text(json.dumps({"outcome": "success", "id": "unit"}))
+    write_cobertura(tmp_path / "cov" / "unit" / "Cobertura.xml", "/ws/src/a.py")
+    write_cobertura(tmp_path / "cov" / "combined" / "Cobertura.xml", "/ws/src/a.py")
+    needs = json.dumps({"ci": {"result": "success", "outputs": {"test-levels": "unit,,"}}})
+    code = run_cli(res, tmp_path / "cov", "--needs", needs)
+    out, err = capsys.readouterr()
+    assert "| unit | ✅ passed | 2 | 0 | 0 | 100.0% |" in out
+    assert "| component | ⏭️ not in this repository |" in out
+    assert "| Combined | ✅ 100% |" in out
+    assert "### Problems" not in out
+    assert (code, err) == (0, "")
+
+
+def test_problems_section_capped():
+    md, reasons = run(problems=[f"p{i}" for i in range(55)])
+    assert reasons[-1] == "p54" and len(reasons) == 55
+    assert md.count("\n- p") == 50 and "… and 5 more not shown" in md
+
+
+def test_declared_level_without_results_fails():
+    md, reasons = run(tests={"unit": None}, expected={"unit": ["ci", "own"]})
+    assert reasons == ["job ci, own ran unit tests, but the report found no unit test results"]
+    assert "| unit | ❌ no test results | – |" in md
+    md, reasons = run(expected={"unit": ["ci"]})
+    assert reasons == [] and "| unit | ✅ passed |" in md
+
+
+@pytest.mark.parametrize(
+    ("needs", "expected", "problems"),
+    [
+        (
+            {"ci": {"result": "success", "outputs": {"test-levels": " unit, ,integration"}}},
+            {"unit": ["ci"], "integration": ["ci"]},
+            [],
+        ),
+        (
+            {
+                "a": {"result": "success", "outputs": {"test-levels": "unit"}},
+                "b": {"result": "success", "outputs": {"test-levels": "unit"}},
+            },
+            {"unit": ["a", "b"]},
+            [],
+        ),
+        ({"ci": {"result": "failure", "outputs": {"test-levels": "unit"}}}, {}, []),
+        ({"ci": {"result": "success", "outputs": {}}}, {}, []),
+        ({"ci": {"result": "success"}}, {}, []),
+        ({"ci": {"result": "success", "outputs": "x"}}, {}, []),
+        ({"ci": {"result": "success", "outputs": {"test-levels": 3}}}, {}, []),
+        ({"ci": "success"}, {}, []),
+        (
+            {"ci": {"result": "success", "outputs": {"test-levels": "unit,e2e"}}},
+            {"unit": ["ci"]},
+            ["job ci declares an unknown test level 'e2e'"],
+        ),
+    ],
+)
+def test_declared_levels(needs, expected, problems):
+    assert declared_levels(needs) == (expected, problems)
+
+
+def test_cli_declared_level_without_artifacts_fails(tmp_path, capsys):
+    (tmp_path / "res").mkdir()
+    needs = json.dumps({"ci": {"result": "success", "outputs": {"test-levels": "unit,,"}}})
+    assert run_cli(tmp_path / "res", tmp_path / "cov", "--needs", needs) == 1
+    out, err = capsys.readouterr()
+    assert "| unit | ❌ no test results |" in out
+    assert "::error::job ci ran unit tests, but the report found no unit test results" in err
+    needs = json.dumps({"ci": {"result": "success", "outputs": {"test-levels": "unit,bogus"}}})
+    assert run_cli(tmp_path / "res", tmp_path / "cov", "--needs", needs) == 1
+    assert "::error::job ci declares an unknown test level 'bogus'" in capsys.readouterr().err
