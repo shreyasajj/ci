@@ -52,7 +52,11 @@ runs:
     - name: Check coverage files
       id: check-coverage
       shell: bash
-      run: python3 "$GITHUB_ACTION_PATH/../../scripts/coverage_inputs.py" --dir .ci-report/coverage-in
+      env:
+        PLANNED: ${{ steps.plan.outputs.coverage-names }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/coverage_inputs.py" --dir .ci-report/coverage-in \
+          --artifacts "$PLANNED"
 
     # The report job has no checkout, so ReportGenerator cannot read the sources and logs
     # "File ... does not exist (any more)" for every file. It logs that at Error level
@@ -135,6 +139,7 @@ runs:
         INPUT_GATES: ${{ inputs.gates }}
         INPUT_NEEDS: ${{ inputs.needs }}
         WORKSPACE: ${{ github.workspace }}
+        PLANNED: ${{ steps.plan.outputs.tests-names }}
       run: |
         mkdir -p .ci-report/coverage
         failed="$CHECK_FAILED,"
@@ -150,6 +155,7 @@ runs:
           --gates "$INPUT_GATES" \
           --needs "$INPUT_NEEDS" \
           --coverage-failed "$failed" \
+          --artifacts "$PLANNED" \
           --root "$WORKSPACE" > "$RUNNER_TEMP/ci-report.md"
         status=$?
         set -e

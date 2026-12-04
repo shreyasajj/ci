@@ -72,8 +72,8 @@ def test_check_dir_marks_the_level_and_combined(tmp_path):
     failed, errors = check_dir(tmp_path)
     assert failed == ["unit", "integration", "combined"]
     assert errors == [
-        "coverage file ci-coverage-integration-c/1-coverage.xml is not usable: not well-formed XML",
-        "coverage file ci-coverage-unit-b/1-lcov.info is not usable: no SF: record",
+        "coverage file 'ci-coverage-integration-c/1-coverage.xml' is not usable: not well-formed XML",
+        "coverage file 'ci-coverage-unit-b/1-lcov.info' is not usable: no SF: record",
     ]
 
 
@@ -84,9 +84,9 @@ def test_check_dir_unexpected_layout_fails_closed(tmp_path):
     failed, errors = check_dir(tmp_path)
     assert failed == ["unit", "combined"]
     assert errors == [
-        "unexpected folder ci-coverage-unit-a/sub in the downloaded coverage: " + LAYOUT,
-        "unexpected file loose.xml in the downloaded coverage: " + LAYOUT,
-        "unexpected folder stray in the downloaded coverage: " + LAYOUT,
+        "unexpected folder 'ci-coverage-unit-a/sub' in the downloaded coverage: " + LAYOUT,
+        "unexpected file 'loose.xml' in the downloaded coverage: " + LAYOUT,
+        "unexpected folder 'stray' in the downloaded coverage: " + LAYOUT,
     ]
 
 
@@ -95,7 +95,7 @@ def test_check_dir_flat_single_artifact_fails(tmp_path):
     write(tmp_path / "1-coverage.xml", "<coverage/>")
     failed, errors = check_dir(tmp_path)
     assert failed == ["combined"]
-    assert errors == ["unexpected file 1-coverage.xml in the downloaded coverage: " + LAYOUT]
+    assert errors == ["unexpected file '1-coverage.xml' in the downloaded coverage: " + LAYOUT]
 
 
 def test_check_dir_single_artifact_passes(tmp_path):
@@ -114,7 +114,9 @@ def test_main_writes_output_and_errors(tmp_path, capsys):
     out = write(tmp_path / "out", "x=1\n")
     assert main(["--dir", str(tmp_path / "in"), "--output", str(out)]) == 0
     assert out.read_text() == "x=1\nfailed=unit,combined\n"
-    assert "::error::coverage file ci-coverage-unit-a/1-coverage.xml is not usable" in capsys.readouterr().err
+    assert (
+        "::error::coverage file 'ci-coverage-unit-a/1-coverage.xml' is not usable" in capsys.readouterr().err
+    )
 
 
 def test_main_defaults_to_github_output_else_stdout(tmp_path, capsys, monkeypatch):
@@ -139,8 +141,28 @@ def test_error_annotations_are_escaped(tmp_path, capsys):
     write(tmp_path / "in" / "ci-coverage-unit-a" / "1-100%.json", "{}")
     assert main(["--dir", str(tmp_path / "in"), "--output", str(tmp_path / "o")]) == 0
     err = capsys.readouterr().err
-    assert "::error::coverage file ci-coverage-unit-a/1-100%25.json is not usable" in err
+    assert "::error::coverage file 'ci-coverage-unit-a/1-100%25.json' is not usable" in err
 
 
 def test_escape():
     assert escape("a%b\rc\nd") == "a%25b%0Dc%0Ad"
+
+
+def test_check_dir_planned_artifact_missing_fails_its_level(tmp_path):
+    write(tmp_path / "ci-coverage-unit-a" / "1-coverage.xml", "<coverage/>")
+    failed, errors = check_dir(tmp_path, ["ci-coverage-unit-a", "ci-coverage-integration-b", "ci-coverage-x"])
+    assert failed == ["integration", "combined"]
+    assert errors == [
+        "artifact 'ci-coverage-integration-b' was planned but its folder is missing after the download",
+        "artifact 'ci-coverage-x' was planned but its folder is missing after the download",
+    ]
+    assert check_dir(tmp_path / "missing", ["ci-coverage-unit-a"])[0] == ["unit", "combined"]
+
+
+def test_main_checks_the_planned_artifacts(tmp_path, capsys):
+    write(tmp_path / "in" / "ci-coverage-unit-a" / "1-coverage.xml", "<coverage/>")
+    out = tmp_path / "out"
+    args = ["--dir", str(tmp_path / "in"), "--output", str(out)]
+    assert main([*args, "--artifacts", "\nci-coverage-unit-a\n ci-coverage-unit-b \n"]) == 0
+    assert out.read_text() == "failed=unit,combined\n"
+    assert "::error::artifact 'ci-coverage-unit-b' was planned" in capsys.readouterr().err
