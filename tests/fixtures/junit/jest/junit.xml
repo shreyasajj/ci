@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="3" failures="1" errors="0" time="0.085">
+  <testsuite name="j.test.js" errors="0" failures="1" skipped="1" timestamp="2026-12-03T02:09:56" time="0.04" tests="3">
+    <testcase classname="j.test.js" name=" ok" time="0.001">
+    </testcase>
+    <testcase classname="j.test.js" name=" bad" time="0">
+      <failure>Error: expected a|b
+second line</failure>
+    </testcase>
+    <testcase classname="j.test.js" name=" skipped" time="0">
+      <skipped/>
+    </testcase>
+  </testsuite>
+</testsuites>

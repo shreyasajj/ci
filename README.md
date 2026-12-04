@@ -1,0 +1,769 @@
+# Shared CI
+
+Reusable GitHub Actions workflows and composite actions for testing, reporting, releasing and
+securing repositories. A repository calls them from a short `ci.yml` instead of carrying its own
+copies of the steps, and pins one release of this repository, so a fix made here reaches every
+repository through a normal Dependabot pull request that has to pass that repository's CI.
+
+Every repository that uses it gets:
+
+- the same run summary: a lint table, a test table per test level (unit, component, integration)
+  and a coverage table per level and combined, readable on pull requests from forks;
+- one required status check, `report / CI passed`;
+- a release `vX.Y.Z` for every push to the default branch that passes CI;
+- Dependabot updates that merge themselves once CI passes, CodeQL, secret scanning and CodeQL fix
+  pull requests.
+
+Python (pytest), Node (Vitest, Jest, `node --test`) and Gradle/Android projects have a ready-made
+workflow. Anything else can write its own jobs and still take part in the same report through the
+[test-level contract](#the-test-level-contract).
+
+## Contents
+
+- [Wiring a repository](#wiring-a-repository)
+- [How it fits together](#how-it-fits-together)
+- [The reports](#the-reports)
+- [Test commands per tool](#test-commands-per-tool)
+- [Coverage gates](#coverage-gates)
+- [Releases](#releases)
+- [Security](#security)
+- [The GitHub App](#the-github-app)
+- [scripts/setup_repo.py](#scriptssetup_repopy)
+- [Migrating an existing repository](#migrating-an-existing-repository)
+- [Private repositories](#private-repositories)
+- [Upgrading](#upgrading)
+- [Workflow reference](#workflow-reference)
+- [Action reference](#action-reference)
+- [Developing this repository](#developing-this-repository)
+
+## Wiring a repository
+
+1. Create the [GitHub App](#the-github-app) once, if it doesn't exist yet.
+2. Copy the caller templates into the repository's `.github/workflows/`:
+
+   | Template | Becomes | For |
+   | --- | --- | --- |
+   | `templates/callers/python-ha.yml` | `ci.yml` | Home Assistant custom integrations |
+   | `templates/callers/python-app.yml` | `ci.yml` | other Python projects |
+   | `templates/callers/node.yml` | `ci.yml` | npm projects |
+   | `templates/callers/gradle-android.yml` | `ci.yml` | Android apps built with Gradle |
+   | `templates/callers/automerge.yml` | `automerge.yml` | every repository |
+   | `templates/callers/codeql-fix-prs.yml` | `codeql-fix-prs.yml` | public repositories |
+   | `templates/callers/codeql.yml` | `codeql.yml` | Kotlin/Android and other languages CodeQL's default setup can't build |
+   | `templates/callers/secret-scan.yml` | `secret-scan.yml` | private repositories |
+
+   And `templates/dependabot/{python,node,gradle}.yml` as `.github/dependabot.yml`.
+3. In every copied workflow, replace `0000000000000000000000000000000000000000` with the full
+   commit SHA of the release you pin, and keep the version comment next to it:
+
+   ```yaml
+   uses: shreyasajj/ci/.github/workflows/python.yml@<40-character sha> # v1.0.0
+   ```
+
+   The SHA of a release: `git ls-remote https://github.com/shreyasajj/ci refs/tags/v1.0.0`.
+   Then replace `main` with the default branch and fill in the project's commands.
+4. Add the rules from `templates/AGENTS-rules.md` to the repository's `AGENTS.md`.
+5. Run [`scripts/setup_repo.py`](#scriptssetup_repopy) for the repository: first without
+   `--apply` to read what it would do, then with it.
+6. Open a pull request with the workflows. Once `report / CI passed` is green, enable auto-merge
+   on it.
+
+## How it fits together
+
+```
+caller ci.yml
+  ci        -> python.yml / node.yml / gradle.yml   lint, unit, component, integration, ...
+  (own jobs, e.g. with a database service)          ending with actions/test-level
+  report    -> report.yml                           tables + gates; the job "report / CI passed"
+  version   -> next-version.yml                     pushes to the default branch only
+  build     (the caller's own job)                  builds the assets with the version
+  publish   -> publish.yml                          tags and creates the GitHub release
+```
+
+### The test-level contract
+
+Every test level, whether run by a shared workflow or by a repository's own job, ends with the
+`test-level` action. It runs the level's command and uploads two artifacts:
+
+- `ci-tests-<level>-<id>`: the JUnit XML files, plus `outcome.json` (the command's result, and the
+  test names that were expected to leave results);
+- `ci-coverage-<level>-<id>`: the coverage files in the tool's own format (Cobertura XML, LCOV,
+  JaCoCo or Kover XML, OpenCover, Clover).
+
+`<level>` is `unit`, `component` or `integration`. The command sees two environment variables:
+`CI_RESULTS_DIR` (write JUnit XML there) and `CI_COVERAGE_DIR` (write coverage there, and nothing
+else: any file the coverage globs collect that is not coverage fails the report).
+
+The `report` job of the caller downloads every `ci-*` artifact of the run. That is the whole
+interface, so a hand-written job takes part in the same report:
+
+```yaml
+  integration:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5@sha256:<digest>
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shreyasajj/ci/actions/node-setup@<sha> # v1.0.0
+      - uses: shreyasajj/ci/actions/test-level@<sha> # v1.0.0
+        with:
+          level: integration
+          command: >-
+            JEST_JUNIT_OUTPUT_DIR="$CI_RESULTS_DIR" npx jest --ci tests/integration --coverage
+            --collectCoverageFrom='src/**' --coverageReporters=cobertura
+            --coverageDirectory="$CI_COVERAGE_DIR" --reporters=default --reporters=jest-junit
+
+  report:
+    needs: [ci, integration]
+    ...
+```
+
+Never put event data (`${{ github.event.* }}`, branch names, pull request titles) into a level
+command, a lint command or any other command input: the input is run as a shell command, so that
+is a script injection. Pass such values through `env:` and read them as shell variables.
+
+### The report job
+
+A job in a reusable workflow can't `need` a job of its caller, so the report and gate live in the
+caller: every caller ends with a job named `report` that calls `report.yml` with `needs` on all its
+other CI jobs, `if: always()` and `needs: ${{ toJSON(needs) }}`. The job inside `report.yml` is
+named `CI passed`, so the check is `report / CI passed` everywhere, and that is the only required
+status check. It fails when any needed job failed or was cancelled, when any level's tests failed
+or left no results, when a coverage file is unusable, or when a gate is not met.
+
+### How versions resolve
+
+The workflows call this repository's actions with the self-repository syntax,
+`uses: $/actions/<name>`, which GitHub resolves to the same repository at the same commit as the
+workflow or action file (checked on runner 2.338.2 for a reusable workflow and for an action
+nested inside another composite action). So pinning a workflow to one commit pins every action and
+script it runs; nothing in this repository moves under a caller.
+
+A caller's own job that uses an action directly (`uses: shreyasajj/ci/actions/test-level@<sha>`)
+pins that action the same way, and so do its own `$/` uses: python-setup and node-setup, used
+directly at a pinned commit, ran `$/actions/job-env` from that same commit (checked on CI while
+the default branch had no `actions/` directory at all). Keep all pins of one repository on the
+same release.
+
+`codeql-fix-prs.yml` checks out `scripts/` from `job.workflow_repository` at `job.workflow_sha`,
+the commit of the pinned workflow, using the caller's `GITHUB_TOKEN`. That only works because this
+repository is public: **keep shreyasajj/ci public.** Private callers depend on it too (a private
+repository on a personal account can call workflows from a public one).
+
+## The reports
+
+All three are written to the run's summary page (`$GITHUB_STEP_SUMMARY`), as annotations and as
+artifacts only: no pull request comments and no check runs, so they work on pull requests from
+forks with a read-only token. The `report` job also prints its Markdown in the job log (group
+"Report Markdown").
+
+### Lint
+
+One row per check from the `lint` input. Every check runs, even after one failed; the output of
+each failed check (first 300 lines) is in a collapsible section, and the job fails at the end if
+any check failed.
+
+```
+## Lint
+
+| Check | Result |
+|---|---|
+| ruff check | ✅ passed |
+| ruff format | ❌ failed |
+
+### Output of the failed checks
+
+<details><summary>ruff format (9 lines of output)</summary> ... </details>
+```
+
+### Tests
+
+A summary row per level, then a section per level that ran: one row per test file or program
+(passed, failed, skipped, time), the failed and skipped tests with their messages, and rows for
+programs that crashed or left no results. A level the repository doesn't have shows as
+"not in this repository" and does not fail the run. When several jobs upload the same level, each
+row is prefixed with the job's id (`example-node: tests/unit/initials.test.js`).
+
+```
+| Level | Result | Passed | Failed | Skipped | Lines | Functions | Branches |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| unit | ✅ passed | 204 | 0 | 0 | 99.2% | 66.6% | 100.0% |
+| component | ⏭️ not in this repository | – | – | – | – | – | – |
+| integration | ✅ passed | 1 | 0 | 0 | 62.5% | – | – |
+| Combined | ✅ meets the 100% gate | – | – | – | **100.0%** | 100.0% | 100.0% |
+
+### Unit tests
+
+204 passed, 0 failed, 0 skipped
+
+| Test | Passed | Failed | Skipped | Time |
+| --- | ---: | ---: | ---: | ---: |
+| tests.test_report | 39 | 0 | 0 | 0.05s |
+...
+```
+
+### Coverage
+
+The Lines, Functions and Branches columns above: each level's own coverage and **Combined**, the
+line-level union of all levels and languages merged by ReportGenerator (never an average of
+percentages). Below the tables a collapsible per-file table shows the lines covered per level and
+combined, with repository-relative paths:
+
+```
+| File | Unit | Component | Integration | Combined |
+| --- | ---: | ---: | ---: | ---: |
+| examples/node/src/text.js | 50.0% | 50.0% | – | 100.0% |
+| examples/python/example/text.py | 62.5% | – | 62.5% | 100.0% |
+```
+
+Source files no test touches count as 0%, provided the tool is told about them (see
+[Test commands per tool](#test-commands-per-tool)). A failed level's coverage is marked
+"(coverage incomplete: level failed)", since the tool may have stopped before writing it.
+Percentages are cut, not rounded, so 99.96% shows as 99.9%.
+
+## Test commands per tool
+
+`python.yml` and `gradle.yml` build the command for you; `node.yml` and hand-written jobs give the
+full command. Each command writes JUnit XML into `$CI_RESULTS_DIR` and coverage into
+`$CI_COVERAGE_DIR`.
+
+**Coverage formats:** LCOV and XML (Cobertura, JaCoCo, Kover, OpenCover, Clover). JSON coverage
+such as Istanbul's `coverage-final.json` is **not supported** (ReportGenerator has no JSON parser)
+and fails the report; use an `lcov` or `cobertura` reporter. coverage.py's `.coverage` data file is
+not collected; convert it with `coverage xml`.
+
+### pytest (python.yml)
+
+`python.yml` runs, for each level,
+
+```
+python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml" --cov=<source> --cov-branch \
+  --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml" <the level's input>
+```
+
+with one `--cov` per path in `source`, which makes files under `source` that no test imports count
+as 0%. The level input is pytest arguments, such as `tests/unit` or `tests -m "not slow"`.
+pytest-cov is installed if `install` didn't install it.
+
+### Vitest 4 or later
+
+Needs `@vitest/coverage-v8` (or `-istanbul`).
+
+```
+npx vitest run tests/unit --coverage --coverage.include='src/**'
+  --coverage.reporter=cobertura --coverage.reportsDirectory="$CI_COVERAGE_DIR"
+  --reporter=default --reporter=junit --outputFile.junit="$CI_RESULTS_DIR/junit.xml"
+```
+
+`coverage.include` is required: since Vitest 4 it is what makes files no test loads count as 0%
+(`coverage.all` was removed; Vitest 3 and older need `--coverage.all` as well). Vitest's
+`coverage.clean` (on by default) empties `reportsDirectory` before each run, so if one level runs
+Vitest more than once, give each run its own subdirectory of `$CI_COVERAGE_DIR` or pass
+`--coverage.clean=false`, or the last run wipes the others' coverage.
+
+### Jest
+
+Needs `jest-junit`.
+
+```
+JEST_JUNIT_OUTPUT_DIR="$CI_RESULTS_DIR" npx jest --ci tests/unit --coverage
+  --collectCoverageFrom='src/**' --coverageReporters=cobertura
+  --coverageDirectory="$CI_COVERAGE_DIR" --reporters=default --reporters=jest-junit
+```
+
+`--collectCoverageFrom` includes untested files. Put the test path before `--reporters` (an array
+option that would swallow a trailing path), or use `--testPathPatterns`. Don't use
+`--roots tests/unit`: files outside the roots are not collected for coverage.
+
+### node --test with c8
+
+```
+npx c8 --all --include='src/**' --reporter=cobertura --reports-dir="$CI_COVERAGE_DIR"
+  --temp-directory="$RUNNER_TEMP/c8-tmp"
+  node --test --test-reporter=spec --test-reporter-destination=stdout
+  --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+  'tests/unit/**/*.test.js'
+```
+
+`--all --include` includes untested files. `--temp-directory` is required: c8's default temporary
+directory is inside the reports directory, and its raw V8 JSON files there would fail the report.
+Pass a quoted glob, not a directory (`node --test tests/unit/` fails with "Cannot find module").
+
+### Gradle (gradle.yml)
+
+`gradle.yml` runs `./gradlew <the level's tasks> --continue`, collects JUnit XML from
+`**/build/test-results/**/*.xml` and coverage from its `coverage` globs. Include the coverage report
+task in the level's tasks:
+
+| Plugin | Tasks | Report (matched by the default globs) |
+| --- | --- | --- |
+| JaCoCo | `test jacocoTestReport` (with `xml.required = true`) | `build/reports/jacoco/**/*.xml` |
+| Kover | `test koverXmlReport` | `build/reports/kover/report*.xml` |
+| Android Gradle plugin | `testDebugUnitTest createDebugUnitTestCoverageReport` (with `enableUnitTestCoverage = true` on the debug build type) | `build/reports/coverage/test/**/report.xml` |
+
+JaCoCo and Kover name source files by package only; `test-level` resolves them to repository paths
+by searching the Gradle build (`scripts/jacoco_paths.py`) and prints a warning for any file it
+can't place. With `--continue`, a level whose tests fail may have no coverage (Gradle skips the
+report task of failed tests); the report marks it incomplete.
+
+## Coverage gates
+
+The standard is 100% line coverage, combined across all levels. Each repository opts in by passing
+`gates` to `report.yml`, one `<key>=<percent>` per line:
+
+```yaml
+    with:
+      needs: ${{ toJSON(needs) }}
+      gates: combined=100
+```
+
+Keys are `combined`, `unit`, `component` and `integration`; only lines are gated. Without a
+combined gate the Combined row shows "✅ 100%" or "⚠️ below the 100% standard" and never fails the
+run. With a gate it shows "✅ meets the N% gate" or "❌ below the N% gate" and fails the run when not
+met. A gate on a level the repository doesn't have, or with no coverage data, fails the run.
+
+## Releases
+
+Every push to the default branch that passes CI is released. There is no release branch and no
+hand-made tag.
+
+1. `next-version.yml` reads the commits since the latest `vX.Y.Z` tag reachable from the commit and
+   computes the next version: a `!` after the type (`feat!:`) or a `BREAKING CHANGE:` footer ->
+   major; `feat:` -> minor; **anything else -> patch**, including `fix(deps):` and commits without a
+   conventional prefix. With no tag yet, the version is `initial-version` (default `0.1.0`): set it
+   to continue from the repository's current version. With no commits since the latest tag (a
+   re-run of an already released commit), `release` is `"false"` and nothing is built or published.
+   The notes list the commit subjects grouped under Breaking changes, Features, Fixes and Other,
+   at most 200 of them (the newest), followed by "… and N more commits" when there are more.
+2. The caller's own `build` job builds the assets with that version and uploads them as artifacts
+   named `release-*`.
+3. `publish.yml` tags `vX.Y.Z` at the commit and creates the GitHub release with every `release-*`
+   artifact attached (marked latest).
+
+**Versions are never committed back.** The version lives in the tag and is stamped into the built
+assets only: `ha-package` stamps `manifest.json` inside the zip, `npm version --no-git-tag-version`
+changes `package.json` inside the build job only, Gradle reads `VERSION_NAME` and `VERSION_CODE`
+from the environment. There is no bot push to the default branch and no ruleset bypass.
+
+**Ordering.** On pushes to the default branch the whole workflow runs in the concurrency group
+`release` without cancelling; pull requests get a group per ref and cancel older runs:
+
+```yaml
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+```
+
+GitHub keeps only the newest pending run of a group, so when several pushes land quickly an
+in-between one may not be released on its own; its changes are in the next release, whose version
+and notes cover every commit since the last tag. "Every push releases" means "the default branch is
+always released". Before tagging, `publish.yml` checks that the commit is still the tip of the
+default branch and stops with a notice if not, so an older commit is never tagged after a newer one.
+It fails if the tag already exists at another commit. Keep the concurrency block and the
+`release == 'true'` condition on `build` and `publish` as in the templates: the publish checks rely
+on them.
+
+**Recovery.** If the release or the tag move fails, use **Re-run failed jobs**, not "Re-run all
+jobs". The re-run keeps the computed version and sees the tag at this commit; a full re-run
+computes `release=false` because the commit is already tagged.
+
+Releases are created with `GITHUB_TOKEN`, so they do **not** trigger `on: release` workflows in the
+same repository. Do follow-up work (pushing an image, deploying) in the `build` job or in a job after
+`publish`.
+
+### Stamping the version
+
+- **Home Assistant:** `hacs.json` with `"zip_release": true` and `"filename": "<domain>.zip"`.
+  `ha-package` zips `custom_components/<domain>` with the version in `manifest.json` and uploads it
+  as `release-ha-zip`. The repository's `manifest.json` keeps a placeholder version.
+- **npm:** `npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts`
+  before building (no lifecycle scripts, and no failure when `package.json` already holds that
+  version).
+- **Python:** the template rewrites the static `version = "..."` line of `[project]` in the build's
+  `pyproject.toml` and fails with an error when there is none (for example `dynamic = ["version"]`).
+  With setuptools-scm, set `SETUPTOOLS_SCM_PRETEND_VERSION` instead.
+- **Android:** `versionCode = major * 1000000 + minor * 1000 + patch` (minor and patch stay below
+  1000), never the run number, which restarts when a workflow is renamed. When migrating, choose
+  `initial-version` so the first code is above every code already published. In
+  `app/build.gradle.kts`:
+
+  ```kotlin
+  android {
+      defaultConfig {
+          versionName = System.getenv("VERSION_NAME") ?: "0.0.0-dev"
+          versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
+      }
+      signingConfigs {
+          create("release") {
+              System.getenv("SIGNING_STORE_FILE")?.let { storeFile = file(it) }
+              storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+              keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+              keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+          }
+      }
+      buildTypes {
+          release { signingConfig = signingConfigs.getByName("release") }
+      }
+  }
+  ```
+
+- **Docker images:** build and push in the `build` job with `packages: write` on that job only.
+
+## Security
+
+- **Dependabot** (`templates/dependabot/`): the project's ecosystem and `github-actions`, weekly,
+  grouped, a 7-day cooldown (security updates are not delayed), commit prefix `fix(deps)` (a patch
+  release). The `github-actions` ecosystem also upgrades the pinned shreyasajj/ci release; those
+  updates are excluded from the cooldown (`cooldown.exclude: ["shreyasajj/ci*"]`), so a fix made
+  here is proposed, and auto-merged once CI passes, right away.
+- **Auto-merge** (`automerge.yml` -> `dependabot-automerge.yml`): on every pull request opened by
+  Dependabot from this repository, for every update type including majors, it enables
+  `gh pr merge --auto --squash` with a GitHub App token. GitHub merges once `report / CI passed`
+  passes, and because the merge is made by the App, it starts the default branch's CI and release
+  (a merge made with `GITHUB_TOKEN` would not). Without the App secrets it ends with a warning.
+  Pull requests from anyone else are never auto-merged.
+- **Ruleset** (`templates/ruleset.json`, named `default branch`): on the default branch, a pull
+  request is required (no approvals), `report / CI passed` must pass and be up to date, deletion and
+  force pushes are blocked; repository admins may bypass, for emergencies only. Without the required
+  check, `--auto` would merge at once.
+- **CodeQL:** GitHub's default setup (no workflow file) for Python, JavaScript/TypeScript and GitHub
+  Actions. Kotlin/Android needs the advanced setup (`templates/callers/codeql.yml` ->
+  `codeql.yml`), with default setup turned off (`setup_repo.py --codeql advanced`): enabling
+  default setup disables an existing CodeQL workflow and blocks its uploads. CodeQL 2.27.6
+  analyses Kotlin **below 2.4.30** only; a repository on a newer Kotlin fails the java-kotlin
+  analysis until CodeQL catches up.
+- **CodeQL fix pull requests** (`codeql-fix-prs.yml`, daily and on demand): for each open alert it
+  asks GitHub's Autofix API for a fix and opens a pull request from `security/codeql-<n>-<sha>`, or an
+  issue (`Security: review CodeQL alert #<n>`) when no fix is possible. It never checks out or runs
+  the generated code. These pull requests are **never auto-merged**: review and merge them yourself.
+  An alert that already had a fix pull request (open, merged or closed) is left alone, so closing a
+  fix pull request without merging means no new one for that alert and no issue. An alert whose
+  Autofix stays `outdated` is retried on every run and only logged, never turned into an issue.
+- **Secret scanning** with push protection on public repositories (`setup_repo.py` turns it on);
+  `secret-scan.yml` (gitleaks over the whole history) for private ones.
+- **Dependency review** on pull requests in each language workflow (`dependency-review` input;
+  public repositories only).
+
+## The GitHub App
+
+A merge or push made with a workflow's `GITHUB_TOKEN` starts no other workflow, so Dependabot
+merges would never be released and fix pull requests would never run CI. One GitHub App on the
+owner's account solves this for every repository. Create it once:
+
+1. GitHub -> Settings -> Developer settings -> GitHub Apps -> **New GitHub App**. Any name and
+   homepage URL; untick **Webhook: Active**.
+2. **Repository permissions**, all **Read and write**: Contents, Pull requests, Workflows, Issues,
+   Code scanning alerts (security events). Metadata stays Read-only. Leave everything else at
+   No access.
+3. **Where can this GitHub App be installed:** Only on this account. Create it, note the
+   **App ID**, and under **Private keys** generate a key (a `.pem` file). Keep the file outside any
+   repository.
+4. **Install App** -> your account -> **All repositories**.
+5. For each repository, store the ID and key as `CI_APP_ID` and `CI_APP_PRIVATE_KEY`, both as
+   **Actions** secrets and as **Dependabot** secrets (runs started by Dependabot see only Dependabot
+   secrets). `setup_repo.py` does this:
+
+   ```sh
+   export CI_APP_ID=123456
+   export CI_APP_PRIVATE_KEY_FILE=~/keys/ci-app.private-key.pem
+   python3 scripts/setup_repo.py OWNER/REPO            # dry run
+   python3 scripts/setup_repo.py OWNER/REPO --apply
+   ```
+
+## scripts/setup_repo.py
+
+```
+python3 scripts/setup_repo.py OWNER/REPO [--apply] [--private] [--codeql default|advanced]
+```
+
+Run it from a clone of this repository with `gh` logged in as the repository's owner. Without
+`--apply` it only prints the commands. Either way it first makes read-only lookups: the
+repository's visibility and default branch, and its rulesets. With `--apply` it runs, in order:
+
+1. repository settings: allow auto-merge, delete branches on merge, and (public) secret scanning
+   with push protection;
+2. (public) the ruleset from `templates/ruleset.json`, created, or updated if one named
+   `default branch` exists;
+3. `CI_APP_ID` and `CI_APP_PRIVATE_KEY` as Actions and Dependabot secrets, values from the
+   environment variables `CI_APP_ID` and `CI_APP_PRIVATE_KEY_FILE` (the path of the key file),
+   passed on stdin and never printed; an unset variable skips its secret with a warning;
+4. (public) CodeQL default setup: turned on with `--codeql default` (the default), turned off
+   with `--codeql advanced` for repositories that run the CodeQL workflow (`codeql.yml`). GitHub's
+   docs say that turning default setup on disables an existing CodeQL workflow and blocks its
+   uploads, so a repository with `codeql.yml` must use `advanced`, also on every later run of the
+   script. If GitHub refuses the change (403: archived or no Advanced Security; 409: another
+   default setup change is being validated; 422: the repository is not in the required state, for
+   example no language default setup supports), it warns and carries on.
+
+It stops at the first other failure. Visibility comes from the repository; `--private` only
+confirms it and exits with an error on a public repository. It prints a warning for every other
+active ruleset on the default branch, with its required checks and the exact
+`gh api -X DELETE repos/OWNER/REPO/rulesets/<id>` command, but never deletes one.
+
+## Migrating an existing repository
+
+1. Run `setup_repo.py OWNER/REPO` without `--apply` and read its warnings. An older ruleset that
+   requires another check (such as `CI passed`) will block every merge once the new CI reports
+   `report / CI passed`.
+2. Apply it, then open the pull request with the new workflows (and remove the workflows they
+   replace: old release scripts, re-dispatch workarounds, older auto-merge designs).
+3. Once the new CI is green on that pull request, delete the old ruleset with the command from the
+   warning, then merge.
+4. Kotlin/Android repositories (and any other that uses `codeql.yml`) run the script with
+   `--codeql advanced`, every time it is run for them.
+5. Check the first release on the default branch: the version continues from `initial-version`,
+   and for Android the `versionCode` must be above the highest one already published.
+
+## Private repositories
+
+On a personal account without GitHub Pro, a private repository can't use CodeQL code scanning,
+Autofix, GitHub secret scanning, dependency review or rulesets with required checks.
+`setup_repo.py` skips those (it sets the merge settings and the App secrets only). Use
+`secret-scan.yml` instead of secret scanning, and set `dependency-review: false` in the language
+workflow. Without a required check, `gh pr merge --auto` can't wait for CI, so Dependabot
+auto-merge needs its own design per repository; it is settled when the first private repository
+migrates.
+
+## Upgrading
+
+Callers pin a release by commit SHA with the version in a comment. Dependabot's `github-actions`
+ecosystem proposes newer releases of this repository like any other action; the pull request runs
+the caller's own CI on the new version and auto-merges when it passes. A breaking change to any
+input, output or artifact name is released as a new major version; if it fails a caller's CI, the
+Dependabot pull request stays open for a manual fix.
+
+This repository releases itself the same way: every push to `main` that passes its CI publishes
+`vX.Y.Z` and moves the `v1` tag. Pin the SHA, not `v1`.
+
+## Workflow reference
+
+All workflows are in `.github/workflows/` and called with
+`uses: shreyasajj/ci/.github/workflows/<file>@<sha> # vX.Y.Z`. Every job sets `permissions` to the
+minimum; the caller's job must grant at least what is listed under **Caller permissions**.
+
+### python.yml
+
+Lint, one job per test level, optional Home Assistant validation and dependency review.
+Caller permissions: `contents: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `name` | `""` | Distinguishes several calls in one caller; part of the artifact names, so each call needs its own. |
+| `python-version` | `3.13` | Python version for actions/setup-python. |
+| `install` | `""` | Shell command that installs the project and its test dependencies. |
+| `apt-packages` | `""` | Space or newline separated apt packages to install first. |
+| `working-directory` | `.` | Directory of the project; every command runs in it. |
+| `env` | `""` | Newline list of `KEY=VALUE` environment variables set in every job. |
+| `source` | required | Space or newline separated paths coverage is measured over (`--cov`). |
+| `unit` | `""` | pytest arguments of the unit tests. Empty: no unit tests. |
+| `component` | `""` | pytest arguments of the component tests. |
+| `integration` | `""` | pytest arguments of the integration tests. |
+| `lint` | `ruff check` and `ruff format --check` | One `name: command` per line; empty skips lint. ruff (pinned) is installed when a check uses it and it isn't installed. |
+| `ha-validate` | `false` | Run hassfest and the HACS validation on the repository root. |
+| `dependency-review` | `true` | Review dependency changes on pull requests. |
+| `timeout-minutes` | `30` | Timeout of each job. |
+
+### node.yml
+
+Same jobs for npm projects (no HA validation). Caller permissions: `contents: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `name` | `""` | As in python.yml. |
+| `node-version` | `24` | Node.js version for actions/setup-node. |
+| `install` | `npm ci` | Install command. |
+| `apt-packages`, `working-directory`, `env` | | As in python.yml. |
+| `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
+| `lint` | `lint: npm run lint` | One `name: command` per line; empty skips lint. |
+| `dependency-review` | `true` | As in python.yml. |
+| `timeout-minutes` | `30` | Timeout of each job. |
+
+### gradle.yml
+
+Same jobs for Gradle and Android projects. Caller permissions: `contents: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `name` | `""` | As in python.yml. |
+| `java-version` | `21` | Java version (Temurin). |
+| `android-sdk-packages` | `""` | Space or newline separated sdkmanager packages, such as `platforms;android-36 build-tools;36.0.0`. Set: every job sets up the Android SDK. `platform-tools` is not added for you. |
+| `apt-packages`, `env` | | As in python.yml. |
+| `working-directory` | `.` | Directory of the Gradle build (where `gradlew` is). |
+| `unit`, `component`, `integration` | `""` | Gradle tasks of each level, run as `./gradlew <tasks> --continue`. Include the coverage report task. |
+| `coverage` | JaCoCo, Kover and AGP report globs | Newline list of globs, relative to `working-directory`, of the coverage XML files to keep. |
+| `lint` | `android lint: ./gradlew lint` | One `name: command` per line; empty skips lint. |
+| `dependency-review` | `true` | As in python.yml. |
+| `timeout-minutes` | `45` | Timeout of each job. |
+
+Gradle's cache is written only by pushes to the default branch; other runs read it.
+
+### report.yml
+
+The job `CI passed`: tables and gates. Call it from a job named `report` with `if: always()` and
+`needs` on every CI job. Caller permissions: `contents: read`, `actions: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `needs` | required | `${{ toJSON(needs) }}`. |
+| `gates` | `""` | Lines such as `combined=100` or `unit=90`. |
+| `title` | `Tests and coverage` | Heading of the report. |
+
+### next-version.yml
+
+Release step 1. Caller permissions: `contents: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `initial-version` | `0.1.0` | Version of the first release, when no `vX.Y.Z` tag exists. |
+
+| Output | Description |
+| --- | --- |
+| `release` | `"true"` when there are commits since the latest tag, else `"false"`. |
+| `version` | The next version (`MAJOR.MINOR.PATCH`). |
+| `tag` | `v<version>`. |
+| `notes` | Release notes in Markdown. |
+
+### publish.yml
+
+Release step 3: tag and GitHub release with the run's `release-*` artifacts. Call it only when
+`release == 'true'`. Caller permissions: `contents: write`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `version`, `tag`, `notes` | required | From next-version.yml. |
+| `files` | `release/**/*` | Newline list of globs of the files to attach; each `release-*` artifact is downloaded into `release/<artifact>/`. A glob that matches nothing is skipped. |
+| `move-major-tag` | `false` | Also move `v<major>` to the released commit. |
+
+### dependabot-automerge.yml
+
+Call it from `on: pull_request` (never `pull_request_target`). Caller permissions:
+`contents: read`, `pull-requests: read`. No inputs.
+
+| Secret | Description |
+| --- | --- |
+| `app-id` | ID (or client ID) of the GitHub App. Optional: without it the job warns and enables nothing. |
+| `app-private-key` | Private key of the GitHub App. |
+
+### codeql.yml
+
+CodeQL advanced setup, one job per language. Caller permissions: `contents: read`,
+`security-events: write`, `actions: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `languages` | required | JSON list, such as `["java-kotlin", "actions"]`. |
+| `build-mode` | `""` | For compiled languages (c-cpp, csharp, go, java-kotlin, swift): `none`, `autobuild` or `manual`. Empty: `manual` when `build-command` is set, else `autobuild`. Interpreted languages always use `none`. `none` skips Kotlin sources (warning) and is refused for go and swift. |
+| `build-command` | `""` | Shell command that builds the compiled languages in `manual` mode. |
+| `java-version` | `21` | Java version for java-kotlin builds. |
+| `android-sdk-packages` | `""` | Android SDK packages for java-kotlin builds. |
+| `queries` | `security-extended` | CodeQL query suite. |
+
+### codeql-fix-prs.yml
+
+Call it on a schedule and on demand. Caller permissions: `contents: read`. Secrets `app-id` and
+`app-private-key` as for dependabot-automerge.yml (Actions secrets); without them it warns and
+does nothing. The App token gets contents, pull requests, issues, security events and workflows
+write.
+
+### secret-scan.yml
+
+gitleaks over the whole git history, with redacted findings listed (rule, file, line, commit) in
+the summary. A `.gitleaks.toml` or `.gitleaksignore` in the repository is honoured. Caller
+permissions: `contents: read`. No inputs.
+
+## Action reference
+
+Composite actions, for hand-written jobs: `uses: shreyasajj/ci/actions/<name>@<sha> # vX.Y.Z`.
+
+### test-level
+
+Runs one test level and uploads its artifacts ([contract](#the-test-level-contract)).
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `level` | required | `unit`, `component` or `integration`. |
+| `command` | required | Shell command (bash, `-eo pipefail`); sees `CI_RESULTS_DIR` and `CI_COVERAGE_DIR`. |
+| `id` | the job's id | Distinguishes several runs of one level; matrix legs must pass distinct ids. |
+| `results` | `$CI_RESULTS_DIR/**/*.xml` | Glob of the JUnit files to keep. |
+| `coverage` | `*.xml`, `*.info` and `lcov*` under `$CI_COVERAGE_DIR` | Newline list of globs of the coverage files to keep. |
+| `working-directory` | `.` | Directory the command runs in and the globs are relative to. |
+| `expected` | `""` | Newline list of test names that must appear in the results; a missing one is a failed row. |
+
+### run-checks
+
+Runs named checks and writes the lint table.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `checks` | required | One `name: command` per line; blank lines and `#` lines are ignored. |
+| `title` | `Lint` | Heading of the table. |
+| `working-directory` | `.` | Directory the checks run in. |
+
+### report
+
+What `report.yml` runs; inputs `title`, `gates` and `needs` (default `{}`) as in report.yml. Needs
+`actions: read` to download the run's artifacts.
+
+### python-setup, node-setup, gradle-setup, job-env
+
+The set-up steps of the language workflows, for hand-written jobs. `job-env` sets `env` lines and
+installs `apt-packages`; the others run it first.
+
+| Action | Inputs (defaults) | Does |
+| --- | --- | --- |
+| `job-env` | `env`, `apt-packages` | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages. |
+| `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source` | Sets up Python and runs `install`; with `coverage-source`, installs pytest-cov and outputs `cov-args` (`--cov=<path>` per path). |
+| `node-setup` | `node-version` (`24`), `apt-packages`, `env`, `install` (`npm ci`), `working-directory` (`.`) | Sets up Node.js (no package cache) and runs `install`. |
+| `gradle-setup` | `java-version` (`21`), `android-sdk-packages`, `apt-packages`, `env` | Sets up Temurin, the Android SDK when packages are given, and Gradle with a cache written only on the default branch. |
+
+### ha-validate
+
+hassfest and the HACS validation (category integration, brands check skipped, no pull request
+comments) on the repository root; check out at the workspace root first. No inputs. Both run as
+container images pinned by digest; the comment in `action.yml` says how to refresh them (Dependabot
+doesn't track them).
+
+### ha-package
+
+Zips the single integration under `<root>/custom_components` with `version` stamped into its
+`manifest.json` and uploads it as the `release-ha-zip` artifact. The zip is named by `hacs.json`'s
+`filename` when set.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `version` | required | Version to stamp. |
+| `root` | `.` | Directory holding `custom_components` (and `hacs.json`). |
+
+Output: `zip`, the path of the zip.
+
+### next-version, publish-release
+
+What next-version.yml and publish.yml run. `next-version` needs a full clone (`fetch-depth: 0`).
+`publish-release` has the inputs of publish.yml plus `token` (default `github.token`, needs
+contents write) and the output `published` (`"false"` when a newer commit is on the default branch).
+
+## Developing this repository
+
+```
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest --cov --cov-branch          # 100% line and branch coverage of scripts/
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
+.venv/bin/actionlint
+.venv/bin/zizmor --min-severity medium .github actions
+python3 scripts/check_pins.py .github/workflows actions templates/callers
+```
+
+`scripts/` is standard-library Python (3.12 or later). Third-party actions are pinned to a full
+commit SHA with the version in a comment and must run on node24 (or be composite or Docker);
+`check_pins.py --online` also checks the runtime. This repository's own `ci.yml` runs all of the
+above, the example projects in `examples/` through each language workflow, and the report with
+`combined=100`. Commit messages follow Conventional Commits: they decide the next version. See
+`AGENTS.md`.

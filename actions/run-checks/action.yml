@@ -1,0 +1,24 @@
+name: Run checks
+description: Run named shell checks, stream each log and write a result table to the job summary.
+inputs:
+  checks:
+    description: "One `name: command` per line. Blank lines and lines starting with # are ignored."
+    required: true
+  title:
+    description: Heading of the summary section.
+    default: Lint
+  working-directory:
+    description: Directory the checks run in.
+    default: "."
+runs:
+  using: composite
+  steps:
+    - name: Run checks
+      shell: bash
+      env:
+        INPUT_CHECKS: ${{ inputs.checks }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_CWD: ${{ inputs.working-directory }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/run_checks.py" \
+          --title "$INPUT_TITLE" --checks "$INPUT_CHECKS" --cwd "$INPUT_CWD"

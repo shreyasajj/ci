@@ -1,0 +1,98 @@
+# Opens one pull request per open CodeQL alert with a GitHub Autofix patch, or an issue when no
+# fix is possible (scripts/codeql_fix_prs.py). Never checks out or runs the generated code, and
+# its pull requests are never auto-merged. Call it on a schedule and on demand:
+#
+#   on:
+#     schedule:
+#       - cron: "17 5 * * *"
+#     workflow_dispatch:
+#   jobs:
+#     codeql-fix-prs:
+#       permissions:
+#         contents: read
+#       uses: shreyasajj/ci/.github/workflows/codeql-fix-prs.yml@<sha> # vX.Y.Z
+#       secrets:
+#         app-id: ${{ secrets.CI_APP_ID }}
+#         app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+#
+# Branches, commits and pull requests are made with a GitHub App token, so they start CI on the
+# fix branch by themselves. Without the secrets the job ends with a warning. The script is checked
+# out from shreyasajj/ci with the caller's GITHUB_TOKEN, which works only because shreyasajj/ci is
+# public.
+name: CodeQL fix PRs
+
+on:
+  workflow_call:
+    secrets:
+      app-id:
+        description: ID (or client ID) of the GitHub App that opens the pull requests.
+        required: false
+      app-private-key:
+        description: Private key of the GitHub App.
+        required: false
+
+permissions: {}
+
+jobs:
+  fix-prs:
+    name: CodeQL fix PRs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    concurrency:
+      group: codeql-fix-prs-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Check the app secrets
+        id: app
+        env:
+          APP_ID: ${{ secrets.app-id }}
+          APP_PRIVATE_KEY: ${{ secrets.app-private-key }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          if [ -z "$WORKFLOW_REPOSITORY" ] || [ -z "$WORKFLOW_SHA" ]; then
+            echo "::error::job.workflow_repository or job.workflow_sha is empty; cannot locate the script."
+            exit 1
+          fi
+          echo "Script: $WORKFLOW_REPOSITORY@$WORKFLOW_SHA scripts/codeql_fix_prs.py"
+          if [ -n "$APP_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::app-id or app-private-key is empty, so no fix pull requests were opened. Store CI_APP_ID and CI_APP_PRIVATE_KEY as Actions secrets."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The script comes from this workflow's own repository and commit, so a caller pinned to
+      # @<sha> runs that commit's script, never code from the caller's repository.
+      - name: Check out the script
+        if: steps.app.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci-shared
+          sparse-checkout: scripts
+          persist-credentials: false
+
+      - name: Create the app token
+        id: token
+        if: steps.app.outputs.ready == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          # GitHub accepts the app ID as well as the client ID here.
+          client-id: ${{ secrets.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-security-events: write
+          # Autofix may patch workflow files (CodeQL's actions language).
+          permission-workflows: write
+
+      - name: Open fix pull requests
+        if: steps.app.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: python3 .ci-shared/scripts/codeql_fix_prs.py --repo "$GITHUB_REPOSITORY"

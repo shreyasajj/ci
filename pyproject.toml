@@ -1,0 +1,10 @@
+[tool.pytest.ini_options]
+pythonpath = ["scripts"]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["scripts"]
+branch = true
+
+[tool.ruff]
+line-length = 110

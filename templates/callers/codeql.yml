@@ -1,0 +1,35 @@
+# .github/workflows/codeql.yml: CodeQL advanced setup, for repositories whose languages GitHub's
+# default setup can't build, such as Kotlin/Android. Default setup must stay off: turning it on
+# disables this workflow and blocks its uploads. scripts/setup_repo.py OWNER/REPO --codeql advanced
+# turns it off (use that flag on every run of the script for this repository).
+#
+# Before use: replace 0000000000000000000000000000000000000000 with the full commit SHA of the
+# shreyasajj/ci release you pin, and main with the default branch. CodeQL 2.27.6 analyses Kotlin
+# below 2.4.30 only.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/codeql.yml@0000000000000000000000000000000000000000 # v1.0.0
+    with:
+      languages: '["java-kotlin", "actions"]'
+      build-command: ./gradlew assembleDebug
+      android-sdk-packages: platform-tools platforms;android-36 build-tools;36.0.0

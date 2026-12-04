@@ -1,0 +1,16 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  automerge:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/dependabot-automerge.yml
+    secrets:
+      app-id: ${{ secrets.CI_APP_ID }}
+      app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}

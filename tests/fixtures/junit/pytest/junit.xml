@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="1" tests="3" time="0.042" timestamp="2026-12-02T20:09:37.725296-06:00" hostname="Mac.localdomain"><testcase classname="test_sample" name="test_ok" time="0.024" /><testcase classname="test_sample" name="test_bad" time="0.000"><failure message="AssertionError: expected a|b&#10;second line">def test_bad():
+&gt;       raise AssertionError("expected a|b\nsecond line")
+E       AssertionError: expected a|b
+E       second line
+
+test_sample.py:7: AssertionError</failure></testcase><testcase classname="test_sample" name="test_skipped" time="0.000"><skipped type="pytest.skip" message="not now">test_sample.py:9: not now</skipped></testcase></testsuite></testsuites>

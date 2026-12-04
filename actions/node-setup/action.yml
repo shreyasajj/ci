@@ -1,0 +1,40 @@
+name: Node setup
+description: Set the environment, install apt packages, set up Node.js and install the project.
+inputs:
+  node-version:
+    description: Node.js version for actions/setup-node.
+    default: "24"
+  apt-packages:
+    description: Space or newline separated apt packages to install.
+    default: ""
+  env:
+    description: Newline list of KEY=VALUE environment variables for the rest of the job.
+    default: ""
+  install:
+    description: Shell command that installs the project and its test dependencies.
+    default: npm ci
+  working-directory:
+    description: Directory the install command runs in.
+    default: "."
+runs:
+  using: composite
+  steps:
+    - name: Set up the job environment
+      uses: $/actions/job-env
+      with:
+        env: ${{ inputs.env }}
+        apt-packages: ${{ inputs.apt-packages }}
+
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        package-manager-cache: false
+
+    - name: Install
+      if: inputs.install != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL: ${{ inputs.install }}
+      run: bash -eo pipefail -c "$INSTALL"

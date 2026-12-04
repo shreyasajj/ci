@@ -1,0 +1,118 @@
+# .github/workflows/ci.yml of a Python application or library. CI on every push and pull request;
+# every push to the default branch that passes CI is released as vX.Y.Z with the built
+# distributions attached.
+#
+# Before use:
+# - Replace every 0000000000000000000000000000000000000000 with the full commit SHA of the
+#   shreyasajj/ci release you pin, and keep its version in the comment (Dependabot updates both).
+# - Replace main with the repository's default branch, and the package and test paths below.
+# - Keep the job id `report`: the required status check is `report / CI passed`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushes to the default branch share one group and never cancel each other, so releases are made
+# in order; pull requests get a group per ref and cancel older runs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@0000000000000000000000000000000000000000 # v1.0.0
+    with:
+      install: pip install -e ".[test]"
+      source: src/my_package
+      unit: tests/unit
+      integration: tests/integration
+
+  report:
+    needs: [ci]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@0000000000000000000000000000000000000000 # v1.0.0
+    with:
+      needs: ${{ toJSON(needs) }}
+      # Turn the 100% standard into a gate once the repository reaches it:
+      # gates: combined=100
+
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@0000000000000000000000000000000000000000 # v1.0.0
+    with:
+      # The first release, when the repository has no vX.Y.Z tag yet: continue from the current
+      # version rather than starting again at 0.1.0.
+      initial-version: "1.0.0"
+
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: shreyasajj/ci/actions/python-setup@0000000000000000000000000000000000000000 # v1.0.0
+        with:
+          install: python -m pip install build
+      # The version goes into the built files only; it is never committed. Needs a static
+      # `version = "..."` line in pyproject.toml's [project] table; only that line is rewritten.
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os, re, sys, tomllib
+          version = os.environ["VERSION"]
+          with open("pyproject.toml", encoding="utf-8", newline="") as handle:
+              text = handle.read()
+          project = tomllib.loads(text).get("project", {})
+          table = re.search(r"(?ms)^\[project\][ \t]*(?:#[^\r\n]*)?\r?$(.*?)(?=^\[|\Z)", text)
+          line = re.compile(r'(?m)^version[ \t]*=[ \t]*"[^"\r\n]*"')
+          if "version" not in project or table is None or not line.search(table[1]):
+              print('::error::pyproject.toml needs a static version = "..." line under [project]')
+              sys.exit(1)
+          body = line.sub(lambda m: f'version = "{version}"', table[1], count=1)
+          text = text[: table.start(1)] + body + text[table.end(1) :]
+          with open("pyproject.toml", "w", encoding="utf-8", newline="") as handle:
+              handle.write(text)
+          if tomllib.loads(text).get("project", {}).get("version") != version:
+              print(f"::error::pyproject.toml's [project] version is not {version} after stamping")
+              sys.exit(1)
+          PY
+          python -m build --outdir dist
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: shreyasajj/ci/.github/workflows/publish.yml@0000000000000000000000000000000000000000 # v1.0.0
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}

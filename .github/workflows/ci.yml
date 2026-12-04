@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  self:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: self
+      install: pip install -r requirements-dev.txt
+      source: scripts
+      unit: tests
+      lint: |
+        ruff check: ruff check --output-format=github .
+        ruff format: ruff format --check .
+        actionlint: actionlint
+        zizmor: zizmor --min-severity medium .github actions
+        check_pins: python3 scripts/check_pins.py .github/workflows actions
+        caller templates: actionlint templates/callers/*.yml && zizmor --min-severity medium templates/callers/*.yml && python3 scripts/check_pins.py templates/callers
+
+  example-python:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: example-python
+      working-directory: examples/python
+      env: |
+        EXAMPLE_ENV_CHECK=set by python-setup
+      source: example
+      unit: tests/unit
+      integration: tests/integration
+      dependency-review: false
+
+  example-node:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/node.yml
+    with:
+      name: example-node
+      working-directory: examples/node
+      env: |
+        EXAMPLE_ENV_CHECK=set by node-setup
+      unit: >-
+        npx vitest run tests/unit --coverage --coverage.include='src/**'
+        --coverage.reporter=cobertura --coverage.reportsDirectory="$CI_COVERAGE_DIR"
+        --reporter=default --reporter=junit --outputFile.junit="$CI_RESULTS_DIR/junit.xml"
+      component: >-
+        npx vitest run tests/component --coverage --coverage.include='src/**'
+        --coverage.reporter=cobertura --coverage.reportsDirectory="$CI_COVERAGE_DIR"
+        --reporter=default --reporter=junit --outputFile.junit="$CI_RESULTS_DIR/junit.xml"
+      dependency-review: false
+
+  example-gradle:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gradle.yml
+    with:
+      name: example-gradle
+      working-directory: examples/gradle
+      env: |
+        EXAMPLE_ENV_CHECK=set by gradle-setup
+      unit: test jacocoTestReport
+      lint: |
+        compile: ./gradlew compileKotlin
+      dependency-review: false
+
+  report:
+    needs: [self, example-python, example-node, example-gradle]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/report.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      gates: combined=100
+
+  # Release: every push to the default branch that passes CI. This repository has no build job,
+  # so the release has no assets.
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: read
+    uses: ./.github/workflows/next-version.yml
+    with:
+      initial-version: "1.0.0"
+
+  publish:
+    needs: version
+    if: >-
+      github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+      && needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}
+      move-major-tag: true

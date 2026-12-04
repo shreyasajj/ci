@@ -1,0 +1,214 @@
+name: Gradle
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: >-
+          Distinguishes several calls of this workflow in one caller; it becomes part of the
+          artifact names, so each call needs its own.
+        type: string
+        default: ""
+      java-version:
+        description: Java version for actions/setup-java (Temurin).
+        type: string
+        default: "21"
+      android-sdk-packages:
+        description: >-
+          Space or newline separated Android SDK packages for sdkmanager, such as
+          "platforms;android-36 build-tools;36.0.0". When set, every job sets up the Android SDK and
+          installs them. platform-tools is not added for you; list it if the build needs it.
+        type: string
+        default: ""
+      apt-packages:
+        description: Space or newline separated apt packages to install first.
+        type: string
+        default: ""
+      working-directory:
+        description: Directory of the Gradle build (where gradlew is); every command runs in it.
+        type: string
+        default: "."
+      env:
+        description: Newline list of KEY=VALUE environment variables set in every job.
+        type: string
+        default: ""
+      unit:
+        description: >-
+          Gradle tasks of the unit tests, run as `./gradlew <tasks> --continue`. Test results are
+          collected from **/build/test-results/**/*.xml and coverage from the `coverage` globs, so
+          include the JaCoCo, Kover or Android XML report task. A failed level may have no coverage
+          (Gradle skips a report task whose tests failed); the report marks it incomplete. Empty
+          means no unit tests.
+        type: string
+        default: ""
+      component:
+        description: >-
+          Gradle tasks of the component tests, with the same contract as unit. Empty means no
+          component tests.
+        type: string
+        default: ""
+      integration:
+        description: >-
+          Gradle tasks of the integration tests, with the same contract as unit. Empty means no
+          integration tests.
+        type: string
+        default: ""
+      coverage:
+        description: >-
+          Newline list of globs, relative to working-directory, of the coverage XML files each level
+          keeps (JaCoCo, Kover or Android Gradle plugin reports).
+        type: string
+        default: |
+          **/build/reports/jacoco/**/*.xml
+          **/build/reports/kover/report*.xml
+          **/build/reports/coverage/test/**/report.xml
+      lint:
+        description: "One `name: command` per line for run-checks."
+        type: string
+        default: |
+          android lint: ./gradlew lint
+      dependency-review:
+        description: Review dependency changes on pull requests.
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Timeout of each job.
+        type: number
+        default: 45
+
+permissions: {}
+
+env:
+  GRADLE_RESULTS_GLOB: "**/build/test-results/**/*.xml"
+
+jobs:
+  lint:
+    if: inputs.lint != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: $/actions/gradle-setup
+        with:
+          java-version: ${{ inputs.java-version }}
+          android-sdk-packages: ${{ inputs.android-sdk-packages }}
+          apt-packages: ${{ inputs.apt-packages }}
+          env: ${{ inputs.env }}
+      - name: Lint
+        uses: $/actions/run-checks
+        with:
+          checks: ${{ inputs.lint }}
+          title: ${{ inputs.name != '' && format('Lint ({0})', inputs.name) || 'Lint' }}
+          working-directory: ${{ inputs.working-directory }}
+
+  unit:
+    if: inputs.unit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: $/actions/gradle-setup
+        with:
+          java-version: ${{ inputs.java-version }}
+          android-sdk-packages: ${{ inputs.android-sdk-packages }}
+          apt-packages: ${{ inputs.apt-packages }}
+          env: ${{ inputs.env }}
+      - name: Unit tests
+        uses: $/actions/test-level
+        with:
+          level: unit
+          id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: ./gradlew ${{ inputs.unit }} --continue
+          results: ${{ env.GRADLE_RESULTS_GLOB }}
+          coverage: ${{ inputs.coverage }}
+
+  component:
+    if: inputs.component != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: $/actions/gradle-setup
+        with:
+          java-version: ${{ inputs.java-version }}
+          android-sdk-packages: ${{ inputs.android-sdk-packages }}
+          apt-packages: ${{ inputs.apt-packages }}
+          env: ${{ inputs.env }}
+      - name: Component tests
+        uses: $/actions/test-level
+        with:
+          level: component
+          id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: ./gradlew ${{ inputs.component }} --continue
+          results: ${{ env.GRADLE_RESULTS_GLOB }}
+          coverage: ${{ inputs.coverage }}
+
+  integration:
+    if: inputs.integration != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up
+        uses: $/actions/gradle-setup
+        with:
+          java-version: ${{ inputs.java-version }}
+          android-sdk-packages: ${{ inputs.android-sdk-packages }}
+          apt-packages: ${{ inputs.apt-packages }}
+          env: ${{ inputs.env }}
+      - name: Integration tests
+        uses: $/actions/test-level
+        with:
+          level: integration
+          id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: ./gradlew ${{ inputs.integration }} --continue
+          results: ${{ env.GRADLE_RESULTS_GLOB }}
+          coverage: ${{ inputs.coverage }}
+
+  dependency-review:
+    if: github.event_name == 'pull_request' && inputs.dependency-review
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    steps:
+      - name: Review dependencies
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1

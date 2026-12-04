@@ -1,0 +1,140 @@
+name: Report
+description: >-
+  Combine the test and coverage artifacts of all levels into the job summary and enforce the
+  gates. The report Markdown is also printed in the job log.
+inputs:
+  title:
+    description: Heading of the report.
+    default: Tests and coverage
+  gates:
+    description: Lines such as combined=80 or unit=90.
+    default: ""
+  needs:
+    description: JSON of the calling workflow's needs context.
+    default: "{}"
+runs:
+  using: composite
+  steps:
+    - name: Download test results
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ci-tests-*
+        path: ${{ github.workspace }}/.ci-report/tests
+
+    - name: Download coverage
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ci-coverage-*
+        path: ${{ github.workspace }}/.ci-report/coverage-in
+
+    # ReportGenerator skips a file it cannot read and still succeeds, so every downloaded coverage
+    # file is checked first; a bad one fails its level and combined through --coverage-failed.
+    - name: Check coverage files
+      id: check-coverage
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/coverage_inputs.py" --dir .ci-report/coverage-in
+
+    # The report job has no checkout, so ReportGenerator cannot read the sources and logs
+    # "File ... does not exist (any more)" for every file. It logs that at Error level
+    # (CodeFile.AnalyzeFile), so only verbosity Off hides it; sourcedirs stays for path mapping.
+    # When a merge fails, "Explain coverage merge failure" repeats the combined merge with the
+    # default verbosity so the cause is in the log.
+    # test-level uploads each coverage artifact flat (no subdirectories), so `*/*` matches exactly
+    # the coverage files; `**` would also match the directories, which ReportGenerator rejects.
+    # A failed merge does not stop the report: Render marks that level and fails the job.
+    - name: Merge unit coverage
+      id: merge-unit
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/*') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
+      with:
+        reports: .ci-report/coverage-in/ci-coverage-unit-*/*
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        verbosity: "Off"
+        targetdir: .ci-report/coverage/unit
+
+    - name: Merge component coverage
+      id: merge-component
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/*') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
+      with:
+        reports: .ci-report/coverage-in/ci-coverage-component-*/*
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        verbosity: "Off"
+        targetdir: .ci-report/coverage/component
+
+    - name: Merge integration coverage
+      id: merge-integration
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/*') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
+      with:
+        reports: .ci-report/coverage-in/ci-coverage-integration-*/*
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        verbosity: "Off"
+        targetdir: .ci-report/coverage/integration
+
+    - name: Merge combined coverage
+      id: merge-combined
+      continue-on-error: true
+      if: hashFiles('.ci-report/coverage-in/*/*') != ''
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
+      with:
+        reports: .ci-report/coverage-in/*/*
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        verbosity: "Off"
+        targetdir: .ci-report/coverage/combined
+
+    - name: Explain coverage merge failure
+      if: >-
+        steps.merge-unit.outcome == 'failure' || steps.merge-component.outcome == 'failure' ||
+        steps.merge-integration.outcome == 'failure' || steps.merge-combined.outcome == 'failure'
+      continue-on-error: true
+      uses: danielpalme/ReportGenerator-GitHub-Action@70c37c4d588cff5bf9cf190830c6f01dfcfb884b # v5.6.1
+      with:
+        reports: .ci-report/coverage-in/*/*
+        sourcedirs: ${{ github.workspace }}
+        reporttypes: Cobertura
+        targetdir: .ci-report/coverage-explain
+
+    - name: Render report
+      if: always()
+      shell: bash
+      env:
+        CHECK_FAILED: ${{ steps.check-coverage.outputs.failed }}
+        MERGE_UNIT: ${{ steps.merge-unit.outcome }}
+        MERGE_COMPONENT: ${{ steps.merge-component.outcome }}
+        MERGE_INTEGRATION: ${{ steps.merge-integration.outcome }}
+        MERGE_COMBINED: ${{ steps.merge-combined.outcome }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_GATES: ${{ inputs.gates }}
+        INPUT_NEEDS: ${{ inputs.needs }}
+        WORKSPACE: ${{ github.workspace }}
+      run: |
+        mkdir -p .ci-report/coverage
+        failed="$CHECK_FAILED,"
+        [ "$MERGE_UNIT" = failure ] && failed+="unit,"
+        [ "$MERGE_COMPONENT" = failure ] && failed+="component,"
+        [ "$MERGE_INTEGRATION" = failure ] && failed+="integration,"
+        [ "$MERGE_COMBINED" = failure ] && failed+="combined,"
+        set +e
+        python3 "$GITHUB_ACTION_PATH/../../scripts/report.py" \
+          --title "$INPUT_TITLE" \
+          --results .ci-report/tests \
+          --coverage .ci-report/coverage \
+          --gates "$INPUT_GATES" \
+          --needs "$INPUT_NEEDS" \
+          --coverage-failed "$failed" \
+          --root "$WORKSPACE" > "$RUNNER_TEMP/ci-report.md"
+        status=$?
+        set -e
+        cat "$RUNNER_TEMP/ci-report.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "::group::Report Markdown"
+        cat "$RUNNER_TEMP/ci-report.md"
+        echo "::endgroup::"
+        exit "$status"

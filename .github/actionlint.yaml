@@ -1,0 +1,7 @@
+# actionlint does not know the self-repository syntax `uses: $/actions/<name>` yet, nor the
+# job.workflow_repository and job.workflow_sha context properties.
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      - 'specifying action "\$/actions/[^"]+" in invalid format because ref is missing'
+      - 'property "workflow_(repository|sha)" is not defined in object type'

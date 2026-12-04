@@ -1,0 +1,131 @@
+# CodeQL advanced setup, for languages GitHub's default setup can't build (Kotlin/Android with a
+# manual Gradle build, C++). Each language is its own job. Interpreted languages (python,
+# javascript-typescript, actions, ruby, rust) always use build mode none; build-mode applies to the
+# compiled ones (c-cpp, csharp, go, java-kotlin, swift).
+name: CodeQL
+
+on:
+  workflow_call:
+    inputs:
+      languages:
+        description: 'JSON list of CodeQL languages, such as ["java-kotlin", "actions"].'
+        type: string
+        required: true
+      build-mode:
+        description: >-
+          Build mode of the compiled languages: none, autobuild or manual. Empty (the default) means
+          manual when build-command is set and autobuild otherwise. none skips Kotlin sources (a
+          warning) and is not supported for go and swift (an error).
+        type: string
+        default: ""
+      build-command:
+        description: Shell command that builds the compiled languages when build-mode is manual.
+        type: string
+        default: ""
+      java-version:
+        description: Java version (Temurin) for java-kotlin builds.
+        type: string
+        default: "21"
+      android-sdk-packages:
+        description: >-
+          Space or newline separated Android SDK packages for java-kotlin builds, such as
+          "platforms;android-36 build-tools;36.0.0". Empty means no Android SDK.
+        type: string
+        default: ""
+      queries:
+        description: CodeQL query suite.
+        type: string
+        default: security-extended
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(inputs.languages) }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Choose the build mode
+        id: mode
+        env:
+          LANGUAGE: ${{ matrix.language }}
+          BUILD_MODE: ${{ inputs.build-mode }}
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: |
+          case "$BUILD_MODE" in
+            ""|none|autobuild|manual) ;;
+            *) echo "::error::build-mode must be empty, none, autobuild or manual, not '$BUILD_MODE'"; exit 1 ;;
+          esac
+          case "$LANGUAGE" in
+            c-cpp|c|cpp|csharp|go|java-kotlin|java|kotlin|swift) compiled=true ;;
+            *) compiled=false ;;
+          esac
+          if [ "$compiled" = false ]; then
+            mode=none
+          elif [ -n "$BUILD_MODE" ]; then
+            mode="$BUILD_MODE"
+          elif [ -n "$BUILD_COMMAND" ]; then
+            mode=manual
+          else
+            mode=autobuild
+          fi
+          if [ "$mode" = none ]; then
+            case "$LANGUAGE" in
+              java-kotlin|java|kotlin)
+                echo "::warning::Kotlin sources are not analysed with build-mode none; use autobuild or manual" ;;
+              go|swift)
+                echo "::error::build-mode none is not supported for $LANGUAGE; use autobuild or manual"
+                exit 1 ;;
+            esac
+          fi
+          if [ "$mode" = manual ] && [ -z "$BUILD_COMMAND" ]; then
+            echo "::error::build-mode manual needs a build-command"
+            exit 1
+          fi
+          java=false
+          case "$LANGUAGE" in
+            java-kotlin|java|kotlin) [ "$mode" != none ] && java=true ;;
+          esac
+          echo "Build mode for $LANGUAGE: $mode"
+          {
+            echo "mode=$mode"
+            echo "java=$java"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java and Gradle
+        if: steps.mode.outputs.java == 'true'
+        uses: $/actions/gradle-setup
+        with:
+          java-version: ${{ inputs.java-version }}
+          android-sdk-packages: ${{ inputs.android-sdk-packages }}
+
+      - name: Initialise CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ steps.mode.outputs.mode }}
+          queries: ${{ inputs.queries }}
+
+      - name: Build
+        if: steps.mode.outputs.mode == 'manual'
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -eo pipefail -c "$BUILD_COMMAND"
+
+      - name: Analyse
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

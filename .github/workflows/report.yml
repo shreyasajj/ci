@@ -1,0 +1,36 @@
+name: Report
+
+on:
+  workflow_call:
+    inputs:
+      needs:
+        description: "The caller's needs context as JSON: toJSON(needs)."
+        type: string
+        required: true
+      gates:
+        description: Lines such as combined=80 or unit=90.
+        type: string
+        default: ""
+      title:
+        description: Heading of the report.
+        type: string
+        default: Tests and coverage
+
+permissions: {}
+
+jobs:
+  report:
+    name: CI passed
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Report
+        uses: $/actions/report
+        with:
+          title: ${{ inputs.title }}
+          gates: ${{ inputs.gates }}
+          needs: ${{ inputs.needs }}
