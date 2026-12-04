@@ -1,0 +1,8 @@
+# zizmor configuration for the caller templates (templates/callers): they use the shared CI at
+# @latest, so only shreyasajj/ci may be pinned to a ref; every other action needs a full SHA.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "shreyasajj/*": ref-pin
+        "*": hash-pin

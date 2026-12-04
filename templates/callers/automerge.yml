@@ -2,9 +2,8 @@
 # majors included. GitHub merges it once the required check `report / CI passed` passes, so the
 # repository needs the ruleset from templates/ruleset.json (scripts/setup_repo.py sets it up).
 #
-# Before use: replace 0000000000000000000000000000000000000000 with the full commit SHA of the
-# shreyasajj/ci release you pin, and store CI_APP_ID and CI_APP_PRIVATE_KEY as both Actions and
-# Dependabot secrets (runs started by Dependabot only see Dependabot secrets).
+# Before use: store CI_APP_ID and CI_APP_PRIVATE_KEY as both Actions and Dependabot secrets
+# (runs started by Dependabot only see Dependabot secrets).
 name: Dependabot auto-merge
 
 on:
@@ -17,7 +16,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: shreyasajj/ci/.github/workflows/dependabot-automerge.yml@0000000000000000000000000000000000000000 # v1.0.0
+    uses: shreyasajj/ci/.github/workflows/dependabot-automerge.yml@latest
     secrets:
       app-id: ${{ secrets.CI_APP_ID }}
       app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}

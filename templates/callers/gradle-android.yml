@@ -3,8 +3,6 @@
 # attached.
 #
 # Before use:
-# - Replace every 0000000000000000000000000000000000000000 with the full commit SHA of the
-#   shreyasajj/ci release you pin, and keep its version in the comment (Dependabot updates both).
 # - Replace main with the repository's default branch, and the SDK packages and tasks below.
 # - Keep the job id `report`: the required status check is `report / CI passed`.
 # - Store the signing secrets SIGNING_KEYSTORE_BASE64 (base64 of the keystore file),
@@ -30,7 +28,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/gradle.yml@0000000000000000000000000000000000000000 # v1.0.0
+    uses: shreyasajj/ci/.github/workflows/gradle.yml@latest
     with:
       android-sdk-packages: platform-tools platforms;android-36 build-tools;36.0.0
       # The Android Gradle plugin's coverage report needs `enableUnitTestCoverage = true` on the
@@ -45,7 +43,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@0000000000000000000000000000000000000000 # v1.0.0
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
     with:
       needs: ${{ toJSON(needs) }}
       # Turn the 100% standard into a gate once the repository reaches it:
@@ -56,7 +54,7 @@ jobs:
     if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/next-version.yml@0000000000000000000000000000000000000000 # v1.0.0
+    uses: shreyasajj/ci/.github/workflows/next-version.yml@latest
     with:
       # The first release, when the repository has no vX.Y.Z tag yet. Choose it so that its
       # versionCode is above every versionCode already published.
@@ -75,7 +73,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Java, the Android SDK and Gradle
-        uses: shreyasajj/ci/actions/gradle-setup@0000000000000000000000000000000000000000 # v1.0.0
+        uses: shreyasajj/ci/actions/gradle-setup@latest
         with:
           android-sdk-packages: platform-tools platforms;android-36 build-tools;36.0.0
       # versionCode = major * 1000000 + minor * 1000 + patch, so minor and patch stay below 1000.
@@ -113,7 +111,7 @@ jobs:
     if: needs.version.outputs.release == 'true'
     permissions:
       contents: write
-    uses: shreyasajj/ci/.github/workflows/publish.yml@0000000000000000000000000000000000000000 # v1.0.0
+    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
     with:
       version: ${{ needs.version.outputs.version }}
       tag: ${{ needs.version.outputs.tag }}
