@@ -1,0 +1,42 @@
+name: Selftest single artifact
+
+# A run with exactly one test artifact and one coverage artifact, the layout most single-level
+# repositories have. download-artifact extracts a lone artifact differently from several, and
+# ci.yml always has several, so this needs a run of its own. The gates make the report fail if
+# the unit results or their coverage go missing.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-single-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  example-python:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      working-directory: examples/python
+      source: example
+      unit: tests/unit
+      lint: ""
+      dependency-review: false
+
+  # Not named `report`, so its check is not mistaken for the required `report / CI passed`.
+  single-report:
+    needs: [example-python]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/report.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      title: Single artifact
+      gates: |
+        unit=60
+        combined=60
