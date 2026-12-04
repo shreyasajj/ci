@@ -148,9 +148,10 @@ nested inside another composite action). So pinning a workflow to one commit pin
 script it runs; nothing in this repository moves under a caller.
 
 A caller's own job that uses an action directly (`uses: shreyasajj/ci/actions/test-level@<sha>`)
-pins that action the same way. Its own `$/` uses (python-setup, node-setup and gradle-setup run
-`$/actions/job-env`) are expected to resolve to the same commit, but that case has not yet been
-run on CI. Keep all pins of one repository on the same release.
+pins that action the same way, and so do its own `$/` uses: python-setup and node-setup, used
+directly at a pinned commit, ran `$/actions/job-env` from that same commit (checked on CI while
+the default branch had no `actions/` directory at all). Keep all pins of one repository on the
+same release.
 
 `codeql-fix-prs.yml` checks out `scripts/` from `job.workflow_repository` at `job.workflow_sha`,
 the commit of the pinned workflow, using the caller's `GITHUB_TOKEN`. That only works because this
