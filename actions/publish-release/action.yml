@@ -22,6 +22,11 @@ inputs:
   move-major-tag:
     description: Also move the tag v<major> to this commit ("true" or "false").
     default: "false"
+  move-latest-tag:
+    description: >-
+      Also move the tag latest to this commit ("true" or "false"), for callers that use
+      @latest.
+    default: "false"
   token:
     description: Token with contents write permission.
     default: ${{ github.token }}
@@ -110,5 +115,23 @@ runs:
           echo "Created $major at $SHA"
         else
           echo "::error::Could not read $major: $out"
+          exit 1
+        fi
+
+    - name: Move the latest tag
+      if: steps.tip.outputs.publish == 'true' && inputs.move-latest-tag == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        SHA: ${{ github.sha }}
+      run: |
+        if out="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/latest" --jq .object.sha 2>&1)"; then
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" -f sha="$SHA" -F force=true --silent
+          echo "Moved latest from $out to $SHA"
+        elif [[ "$out" == *"HTTP 404"* ]]; then
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/latest" -f sha="$SHA" --silent
+          echo "Created latest at $SHA"
+        else
+          echo "::error::Could not read latest: $out"
           exit 1
         fi

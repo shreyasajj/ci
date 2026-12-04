@@ -112,3 +112,4 @@ jobs:
       tag: ${{ needs.version.outputs.tag }}
       notes: ${{ needs.version.outputs.notes }}
       move-major-tag: true
+      move-latest-tag: true

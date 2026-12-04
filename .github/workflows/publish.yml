@@ -3,7 +3,7 @@
 # (`group: release` on pushes, `cancel-in-progress: false`) and call this only when
 # next-version.yml says `release == 'true'`. Publishing stops with a notice when the commit is no
 # longer the tip of the default branch, and fails when the tag already exists at another commit.
-# If the release or the major-tag move fails, use "Re-run failed jobs" (not "Re-run all jobs"): the
+# If the release or a tag move fails, use "Re-run failed jobs" (not "Re-run all jobs"): the
 # re-run keeps the version and sees the tag at this commit. Releases created with GITHUB_TOKEN do
 # not trigger `on: release` workflows.
 name: Publish
@@ -33,6 +33,10 @@ on:
         description: Also move the tag v<major> to the released commit.
         type: boolean
         default: false
+      move-latest-tag:
+        description: Also move the tag latest to the released commit, for callers that use @latest.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -52,3 +56,4 @@ jobs:
           notes: ${{ inputs.notes }}
           files: ${{ inputs.files }}
           move-major-tag: ${{ inputs.move-major-tag }}
+          move-latest-tag: ${{ inputs.move-latest-tag }}
