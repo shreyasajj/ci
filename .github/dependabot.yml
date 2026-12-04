@@ -16,7 +16,9 @@ updates:
       prefix: fix(deps)
 
   - package-ecosystem: pip
-    directory: /
+    directories:
+      - /
+      - /actions/python-setup
     schedule:
       interval: weekly
     # Wait a week before proposing a new release; security updates are not delayed.

@@ -1,0 +1,4 @@
+# Coverage tools python-setup installs when the project's own install did not. Pinned so that new
+# releases arrive only through Dependabot, after its cooldown.
+pytest-cov==7.1.0
+coverage==7.18.0

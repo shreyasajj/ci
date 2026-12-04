@@ -431,6 +431,14 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
   grouped, a 7-day cooldown (security updates are not delayed), commit prefix `fix(deps)` (a patch
   release). Callers use shreyasajj/ci at `@latest`, which Dependabot does not update, so it needs
   no entry for this repository.
+- **Pinned dependencies:** the cooldown only protects what Dependabot controls, so CI installs
+  nothing it doesn't pin. Actions are pinned to a commit SHA, npm installs with `npm ci` from
+  `package-lock.json`, and Python projects install from lock files made with
+  `pip-compile --generate-hashes` (a `requirements-*.in` file of direct dependencies, compiled to
+  the `.txt` that CI installs), so indirect dependencies are pinned too. A release published a
+  moment ago, even a malicious one, reaches a repository only as a Dependabot pull request a week
+  later; security updates come at once. `python-setup` installs pytest-cov and coverage only when
+  the project's install did not, at the versions in `actions/python-setup/requirements-cov.txt`.
 - **Auto-merge** (`automerge.yml` -> `dependabot-automerge.yml`): on every pull request opened by
   Dependabot from this repository, for every update type including majors, it enables
   `gh pr merge --auto --squash` with a GitHub App token. GitHub merges once `report / CI passed`
@@ -750,7 +758,7 @@ installs `apt-packages`; the others run it first.
 | Action | Inputs (defaults) | Does |
 | --- | --- | --- |
 | `job-env` | `env`, `apt-packages` | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages. |
-| `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source` | Sets up Python and runs `install`; with `coverage-source`, installs pytest-cov and outputs `cov-args` (`--cov=<path>` per path). |
+| `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source` | Sets up Python and runs `install`; with `coverage-source`, installs pytest-cov when missing (pinned in `requirements-cov.txt`) and outputs `cov-args` (`--cov=<path>` per path). |
 | `node-setup` | `node-version` (`24`), `apt-packages`, `env`, `install` (`npm ci`), `working-directory` (`.`) | Sets up Node.js (no package cache) and runs `install`. |
 | `gradle-setup` | `java-version` (`21`), `android-sdk-packages`, `apt-packages`, `env` | Sets up Temurin, the Android SDK when packages are given, and Gradle with a cache written only on the default branch. |
 
@@ -802,6 +810,13 @@ python3 scripts/check_pins.py .github/workflows actions
 .venv/bin/actionlint templates/callers/*.yml
 .venv/bin/zizmor --config .github/zizmor-templates.yml --min-severity medium templates/callers/*.yml
 python3 scripts/check_pins.py --allow-ref shreyasajj/ci@latest templates/callers
+```
+
+`requirements-dev.txt` is generated from `requirements-dev.in` on Linux with the CI's Python:
+
+```
+docker run --rm -v "$PWD":/w -w /w python:3.13 bash -c "pip install -U pip-tools && pip-compile \
+  --allow-unsafe --generate-hashes --strip-extras --output-file=requirements-dev.txt requirements-dev.in"
 ```
 
 `scripts/` is standard-library Python (3.12 or later). Third-party actions are pinned to a full

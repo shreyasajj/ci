@@ -1,0 +1,8 @@
+# Development and self-test tools. requirements-dev.txt is generated from this file (see
+# "Developing this repository" in README.md); Dependabot updates both.
+pytest==9.2.0
+pytest-cov==7.1.0
+coverage==7.18.0
+ruff==0.17.6
+zizmor==1.33.1
+actionlint-py==1.7.12.25
