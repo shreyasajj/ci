@@ -795,8 +795,10 @@ What `publish-release` uses to download the run's `release-*` artifacts into `<p
 download them by id, as the report does, needs `actions: read`, which publish jobs are not given;
 so it uploads a `release-ci-layout-marker` artifact (kept one day) to make download-artifact see at
 least two, then removes it and fails on any file or folder outside a `release-*` folder.
-An artifact uploaded a moment earlier can be listed before it can be downloaded, so the
-download is tried up to three times (after 15 and 45 seconds), starting clean each time.
+The run's artifact list can lag behind an upload, and download-artifact then fails or quietly
+finds fewer artifacts, even none. The marker is uploaded last, so a download without it is
+incomplete: it is tried up to three times (after 15 and 45 seconds), starting clean each time,
+and the job fails if the marker is still missing, rather than publish a release without its files.
 
 ## Developing this repository
 
