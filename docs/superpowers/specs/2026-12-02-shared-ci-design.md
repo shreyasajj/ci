@@ -172,9 +172,10 @@ workflows: each release rewrites the internal `uses:` refs to the release's own 
 Every test level, whether run by a shared workflow or by a project's own job, ends with the
 `test-level` action, which uploads two artifacts named by convention:
 
-- `ci-tests-<level>`: JUnit XML files (plus an optional list of the test programs that were
-  expected to leave results, so crashed ones show up, as in Flimmer's `tests.json`);
-- `ci-coverage-<level>`: the coverage report in the tool's native format: Cobertura XML
+- `ci-tests-<level>-<id>` (`<id>` is the job id or the action's `id` input): JUnit XML files
+  (plus an optional list of the test programs that were expected to leave results, so crashed
+  ones show up, as in Flimmer's `tests.json`);
+- `ci-coverage-<level>-<id>`: the coverage report in the tool's native format: Cobertura XML
   (coverage.py `coverage xml`, gcovr, Vitest, c8, Jest), LCOV (Vitest, c8, Jest), or JaCoCo XML
   (Gradle). Istanbul JSON is not used: ReportGenerator has no JSON parser.
 
@@ -340,7 +341,8 @@ script that sets these secrets on a list of repositories with `gh secret set`.
 ### Versioning the shared repository
 
 - It releases itself the same way: every push to its main branch that passes CI publishes
-  `vX.Y.Z` (immutable release). A plain moving major tag (`v1`) is updated alongside; a breaking
+  `vX.Y.Z`. Releases stay editable (not immutable): recovering with "Re-run failed jobs" updates
+  the existing release. A plain moving major tag (`v1`) is updated alongside; a breaking
   change to any input or artifact name bumps the major version.
 - Callers pin `uses: shreyasajj/ci/.github/workflows/python.yml@<sha> # v1.2.3`; Dependabot's
   `github-actions` ecosystem proposes upgrades, which go through the caller's normal CI.
