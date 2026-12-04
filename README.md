@@ -445,7 +445,8 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
   issue (`Security: review CodeQL alert #<n>`) when no fix is possible. It never checks out or runs
   the generated code. These pull requests are **never auto-merged**: review and merge them yourself.
   An alert that already had a fix pull request (open, merged or closed) is left alone, so closing a
-  fix pull request without merging means no new one for that alert and no issue.
+  fix pull request without merging means no new one for that alert and no issue. An alert whose
+  Autofix stays `outdated` is retried on every run and only logged, never turned into an issue.
 - **Secret scanning** with push protection on public repositories (`setup_repo.py` turns it on);
   `secret-scan.yml` (gitleaks over the whole history) for private ones.
 - **Dependency review** on pull requests in each language workflow (`dependency-review` input;
@@ -760,7 +761,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 python3 scripts/check_pins.py .github/workflows actions templates/callers
 ```
 
-`scripts/` is standard-library Python (3.10 or later). Third-party actions are pinned to a full
+`scripts/` is standard-library Python (3.12 or later). Third-party actions are pinned to a full
 commit SHA with the version in a comment and must run on node24 (or be composite or Docker);
 `check_pins.py --online` also checks the runtime. This repository's own `ci.yml` runs all of the
 above, the example projects in `examples/` through each language workflow, and the report with
