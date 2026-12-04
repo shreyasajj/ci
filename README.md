@@ -2,8 +2,8 @@
 
 Reusable GitHub Actions workflows and composite actions for testing, reporting, releasing and
 securing repositories. A repository calls them from a short `ci.yml` instead of carrying its own
-copies of the steps, and pins one release of this repository, so a fix made here reaches every
-repository through a normal Dependabot pull request that has to pass that repository's CI.
+copies of the steps, and follows the moving `latest` tag of this repository, so a change merged
+here reaches every repository on its next CI run, with no pin to bump.
 
 Every repository that uses it gets:
 
@@ -32,6 +32,7 @@ workflow. Anything else can write its own jobs and still take part in the same r
 - [Migrating an existing repository](#migrating-an-existing-repository)
 - [Private repositories](#private-repositories)
 - [Upgrading](#upgrading)
+- [Pinning a commit](#pinning-a-commit)
 - [Workflow reference](#workflow-reference)
 - [Action reference](#action-reference)
 - [Developing this repository](#developing-this-repository)
@@ -53,15 +54,10 @@ workflow. Anything else can write its own jobs and still take part in the same r
    | `templates/callers/secret-scan.yml` | `secret-scan.yml` | private repositories |
 
    And `templates/dependabot/{python,node,gradle}.yml` as `.github/dependabot.yml`.
-3. In every copied workflow, replace `0000000000000000000000000000000000000000` with the full
-   commit SHA of the release you pin, and keep the version comment next to it:
-
-   ```yaml
-   uses: shreyasajj/ci/.github/workflows/python.yml@<40-character sha> # v1.0.0
-   ```
-
-   The SHA of a release: `git ls-remote https://github.com/shreyasajj/ci refs/tags/v1.0.0`.
-   Then replace `main` with the default branch and fill in the project's commands.
+3. In every copied workflow, replace `main` with the default branch and fill in the project's
+   commands. The templates use this repository at `@latest`
+   (`uses: shreyasajj/ci/.github/workflows/python.yml@latest`); leave that as it is (see
+   [Upgrading](#upgrading)).
 4. Add the rules from `templates/AGENTS-rules.md` to the repository's `AGENTS.md`.
 5. Run [`scripts/setup_repo.py`](#scriptssetup_repopy) for the repository: first without
    `--apply` to read what it would do, then with it.
@@ -112,8 +108,8 @@ interface, so a hand-written job takes part in the same report:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: shreyasajj/ci/actions/node-setup@<sha> # v1.0.0
-      - uses: shreyasajj/ci/actions/test-level@<sha> # v1.0.0
+      - uses: shreyasajj/ci/actions/node-setup@latest
+      - uses: shreyasajj/ci/actions/test-level@latest
         with:
           level: integration
           command: >-
@@ -144,17 +140,20 @@ or left no results, when a coverage file is unusable, or when a gate is not met.
 The workflows call this repository's actions with the self-repository syntax,
 `uses: $/actions/<name>`, which GitHub resolves to the same repository at the same commit as the
 workflow or action file (checked on runner 2.338.2 for a reusable workflow and for an action
-nested inside another composite action). So pinning a workflow to one commit pins every action and
-script it runs; nothing in this repository moves under a caller.
+nested inside another composite action). Each `uses: shreyasajj/ci/...@latest` of a caller is
+resolved to one commit, and every nested `$/` action and script runs from that same commit, so a
+run never mixes versions, even when `latest` moves while it runs.
 
-A caller's own job that uses an action directly (`uses: shreyasajj/ci/actions/test-level@<sha>`)
-pins that action the same way, and so do its own `$/` uses: python-setup and node-setup, used
-directly at a pinned commit, ran `$/actions/job-env` from that same commit (checked on CI while
-the default branch had no `actions/` directory at all). Keep all pins of one repository on the
-same release.
+A caller's own job that uses an action directly (`uses: shreyasajj/ci/actions/test-level@latest`)
+resolves that action the same way, and so do its own `$/` uses: python-setup and node-setup, used
+directly at a commit, ran `$/actions/job-env` from that same commit (checked on CI while the
+default branch had no `actions/` directory at all). Separate `uses:` lines are resolved
+separately (a reusable workflow when the run starts, an action when its job starts), so a release
+made while a run is in progress can reach a later job's direct action uses; re-run the workflow if
+that ever matters.
 
 `codeql-fix-prs.yml` checks out `scripts/` from `job.workflow_repository` at `job.workflow_sha`,
-the commit of the pinned workflow, using the caller's `GITHUB_TOKEN`. That only works because this
+the commit the workflow ran from, using the caller's `GITHUB_TOKEN`. That only works because this
 repository is public: **keep shreyasajj/ci public.** Private callers depend on it too (a private
 repository on a personal account can call workflows from a public one).
 
@@ -421,9 +420,8 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
 
 - **Dependabot** (`templates/dependabot/`): the project's ecosystem and `github-actions`, weekly,
   grouped, a 7-day cooldown (security updates are not delayed), commit prefix `fix(deps)` (a patch
-  release). The `github-actions` ecosystem also upgrades the pinned shreyasajj/ci release; those
-  updates are excluded from the cooldown (`cooldown.exclude: ["shreyasajj/ci*"]`), so a fix made
-  here is proposed, and auto-merged once CI passes, right away.
+  release). Callers use shreyasajj/ci at `@latest`, which Dependabot does not update, so it needs
+  no entry for this repository.
 - **Auto-merge** (`automerge.yml` -> `dependabot-automerge.yml`): on every pull request opened by
   Dependabot from this repository, for every update type including majors, it enables
   `gh pr merge --auto --squash` with a GitHub App token. GitHub merges once `report / CI passed`
@@ -534,19 +532,34 @@ migrates.
 
 ## Upgrading
 
-Callers pin a release by commit SHA with the version in a comment. Dependabot's `github-actions`
-ecosystem proposes newer releases of this repository like any other action; the pull request runs
-the caller's own CI on the new version and auto-merges when it passes. A breaking change to any
-input, output or artifact name is released as a new major version; if it fails a caller's CI, the
-Dependabot pull request stays open for a manual fix.
+Callers use this repository at `@latest`. Every push to `main` here that passes its CI publishes
+`vX.Y.Z` and moves the `latest` tag (and `v<major>`, such as `v1`) to that commit, so a change
+reaches every repository on its next CI run, with no pin to bump and no Dependabot pull request.
+A nested `$/` action resolves to the same commit as the tag, so a run never mixes versions.
 
-This repository releases itself the same way: every push to `main` that passes its CI publishes
-`vX.Y.Z` and moves the `v1` tag. Pin the SHA, not `v1`.
+The trade-offs: a breaking release reaches every repository at once, so a breaking change to any
+input, output or artifact name is released as a new major version, and a repository that uses
+`@v1` instead of `@latest` stops at that major version. `main` of shreyasajj/ci is the only gate
+before every repository runs a change, so keep its ruleset (pull request and
+`report / CI passed`) in place.
+
+## Pinning a commit
+
+To freeze a repository on one release, replace `@latest` with the release's full commit SHA and
+keep the version in a comment, in every `uses:` of shreyasajj/ci:
+
+```yaml
+uses: shreyasajj/ci/.github/workflows/python.yml@<40-character sha> # v1.2.3
+```
+
+The SHA of a release: `git ls-remote https://github.com/shreyasajj/ci refs/tags/v1.2.3`.
+Dependabot's `github-actions` ecosystem then proposes newer releases like for any other action,
+after its 7-day cooldown. Go back to `@latest` to follow the releases again.
 
 ## Workflow reference
 
 All workflows are in `.github/workflows/` and called with
-`uses: shreyasajj/ci/.github/workflows/<file>@<sha> # vX.Y.Z`. Every job sets `permissions` to the
+`uses: shreyasajj/ci/.github/workflows/<file>@latest`. Every job sets `permissions` to the
 minimum; the caller's job must grant at least what is listed under **Caller permissions**.
 
 ### python.yml
@@ -641,6 +654,7 @@ Release step 3: tag and GitHub release with the run's `release-*` artifacts. Cal
 | `version`, `tag`, `notes` | required | From next-version.yml. |
 | `files` | `release/**/*` | Newline list of globs of the files to attach; each `release-*` artifact is downloaded into `release/<artifact>/`. A glob that matches nothing is skipped. |
 | `move-major-tag` | `false` | Also move `v<major>` to the released commit. |
+| `move-latest-tag` | `false` | Also move `latest` to the released commit, for callers that use `@latest`. |
 
 ### dependabot-automerge.yml
 
@@ -681,7 +695,7 @@ permissions: `contents: read`. No inputs.
 
 ## Action reference
 
-Composite actions, for hand-written jobs: `uses: shreyasajj/ci/actions/<name>@<sha> # vX.Y.Z`.
+Composite actions, for hand-written jobs: `uses: shreyasajj/ci/actions/<name>@latest`.
 
 ### test-level
 
@@ -758,12 +772,17 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 .venv/bin/actionlint
 .venv/bin/zizmor --min-severity medium .github actions
-python3 scripts/check_pins.py .github/workflows actions templates/callers
+python3 scripts/check_pins.py .github/workflows actions
+.venv/bin/actionlint templates/callers/*.yml
+.venv/bin/zizmor --config .github/zizmor-templates.yml --min-severity medium templates/callers/*.yml
+python3 scripts/check_pins.py --allow-ref shreyasajj/ci@latest templates/callers
 ```
 
 `scripts/` is standard-library Python (3.12 or later). Third-party actions are pinned to a full
 commit SHA with the version in a comment and must run on node24 (or be composite or Docker);
-`check_pins.py --online` also checks the runtime. This repository's own `ci.yml` runs all of the
+`check_pins.py --online` also checks the runtime. The caller templates use this repository at
+`@latest`: `--allow-ref shreyasajj/ci@latest` and `.github/zizmor-templates.yml` accept that one
+ref and still require a SHA for every other action. This repository's own `ci.yml` runs all of the
 above, the example projects in `examples/` through each language workflow, and the report with
 `combined=100`. Commit messages follow Conventional Commits: they decide the next version. See
 `AGENTS.md`.

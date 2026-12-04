@@ -1,4 +1,8 @@
-"""Check that every `uses:` is pinned to a full commit SHA and runs on Node 24."""
+"""Check that every `uses:` is pinned to a full commit SHA and runs on Node 24.
+
+`--allow-ref OWNER/REPO@REF` (repeatable) also accepts that one ref of that repository, for
+example `shreyasajj/ci@latest`; every other action must still be pinned to a SHA.
+"""
 
 import argparse
 import re
@@ -11,6 +15,7 @@ SHA_REF_RE = re.compile(r"^[\w.-]+/[\w.-]+(?:/[^@\s]+)?@[0-9a-f]{40}$")
 DOCKER_RE = re.compile(r"^docker://\S+@sha256:[0-9a-f]{64}$")
 COMMENT_RE = re.compile(r"^#\s*(?:v?\d|(?:main|master)\s+\d{4}-\d{2}-\d{2})")
 ALLOWED_RUNTIMES = {"node24", "composite", "docker"}
+ALLOW_REF_RE = re.compile(r"^([\w.-]+/[\w.-]+)@([^\s@/]+(?:/[^\s@/]+)*)$")
 
 
 LOOSE_USES_RE = re.compile(r"(?:^\s*(?:-\s+)?|[{,]\s*)uses\s*:\s*(.*)$")
@@ -48,9 +53,24 @@ def find_uses(text: str) -> list[tuple[int, str, str]]:
     return found
 
 
-def check_ref(ref: str, comment: str) -> str | None:
+def parse_allow_ref(value: str) -> tuple[str, str]:
+    """Parse `OWNER/REPO@REF` into (`OWNER/REPO`, `REF`)."""
+    match = ALLOW_REF_RE.match(value)
+    if not match:
+        raise argparse.ArgumentTypeError(f"{value!r} is not OWNER/REPO@REF")
+    return match.group(1), match.group(2)
+
+
+def is_allowed(ref: str, allowed: list[tuple[str, str]]) -> bool:
+    """True when ref is OWNER/REPO[/path]@REF for one of the allowed (OWNER/REPO, REF) pairs."""
+    target, _, version = ref.partition("@")
+    repo = "/".join(target.split("/")[:2])
+    return (repo, version) in allowed
+
+
+def check_ref(ref: str, comment: str, allowed: list[tuple[str, str]] = ()) -> str | None:
     """Return a violation message for an unpinned ref, or None when it is allowed."""
-    if ref.startswith(("./", "$/")):
+    if ref.startswith(("./", "$/")) or is_allowed(ref, allowed):
         return None
     if ref.startswith("docker://"):
         if DOCKER_RE.match(ref):
@@ -98,7 +118,7 @@ def runtime(owner_repo_path: str, sha: str) -> str:
     raise RuntimeError(f"could not look up {owner_repo_path}@{sha}: {last_error}")
 
 
-def check_files(paths: list[Path], online: bool = False) -> list[str]:
+def check_files(paths: list[Path], online: bool = False, allowed: list[tuple[str, str]] = ()) -> list[str]:
     """Return `file:line: message` for every violation in the given files."""
     problems = []
     cache: dict[str, str] = {}
@@ -109,7 +129,7 @@ def check_files(paths: list[Path], online: bool = False) -> list[str]:
             problems.append(f"{path}:0: cannot read file: {err}")
             continue
         for number, ref, comment in find_uses(text):
-            message = check_ref(ref, comment)
+            message = check_ref(ref, comment, allowed)
             if message:
                 problems.append(f"{path}:{number}: {message}")
                 continue
@@ -143,9 +163,17 @@ def expand(paths: list[str]) -> list[Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--online", action="store_true", help="also check runs.using via gh")
+    parser.add_argument(
+        "--allow-ref",
+        action="append",
+        default=[],
+        type=parse_allow_ref,
+        metavar="OWNER/REPO@REF",
+        help="also accept this ref of this repository (repeatable)",
+    )
     parser.add_argument("paths", nargs="+")
     args = parser.parse_args(argv)
-    problems = check_files(expand(args.paths), args.online)
+    problems = check_files(expand(args.paths), args.online, args.allow_ref)
     for problem in problems:
         print(problem)
     return 1 if problems else 0

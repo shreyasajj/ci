@@ -3,9 +3,8 @@
 # disables this workflow and blocks its uploads. scripts/setup_repo.py OWNER/REPO --codeql advanced
 # turns it off (use that flag on every run of the script for this repository).
 #
-# Before use: replace 0000000000000000000000000000000000000000 with the full commit SHA of the
-# shreyasajj/ci release you pin, and main with the default branch. CodeQL 2.27.6 analyses Kotlin
-# below 2.4.30 only.
+# Before use: replace main with the default branch. CodeQL 2.27.6 analyses Kotlin below 2.4.30
+# only.
 name: CodeQL
 
 on:
@@ -28,7 +27,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
-    uses: shreyasajj/ci/.github/workflows/codeql.yml@0000000000000000000000000000000000000000 # v1.0.0
+    uses: shreyasajj/ci/.github/workflows/codeql.yml@latest
     with:
       languages: '["java-kotlin", "actions"]'
       build-command: ./gradlew assembleDebug

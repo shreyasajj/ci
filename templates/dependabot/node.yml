@@ -1,17 +1,16 @@
 # .github/dependabot.yml: weekly grouped updates of the npm dependencies and of the pinned
-# GitHub Actions, including the shreyasajj/ci workflows. Every update is auto-merged once CI passes
-# (templates/callers/automerge.yml). Add a directory per project if dependencies live elsewhere.
+# GitHub Actions (the shreyasajj/ci workflows are used at @latest and need no updates). Every
+# update is auto-merged once CI passes (templates/callers/automerge.yml). Add a directory per
+# project if dependencies live elsewhere.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    # Wait a week before proposing a new release; security updates are not delayed. Releases of
-    # the shared CI (shreyasajj/ci) are proposed at once.
+    # Wait a week before proposing a new release; security updates are not delayed.
     cooldown:
       default-days: 7
-      exclude: ["shreyasajj/ci*"]
     groups:
       github-actions:
         patterns: ["*"]

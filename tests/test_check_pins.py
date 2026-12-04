@@ -1,3 +1,4 @@
+import argparse
 import runpy
 import subprocess
 import sys
@@ -233,3 +234,47 @@ def test_script_entry_point(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as info:
         runpy.run_path(check_pins.__file__, run_name="__main__")
     assert info.value.code == 0
+
+
+ALLOW = [("shreyasajj/ci", "latest")]
+
+
+def test_allowed_ref_accepted_without_comment():
+    assert check_pins.check_ref("shreyasajj/ci/.github/workflows/python.yml@latest", "", ALLOW) is None
+    assert check_pins.check_ref("shreyasajj/ci/actions/node-setup@latest", "", ALLOW) is None
+    assert check_pins.check_ref("shreyasajj/ci@latest", "", ALLOW) is None
+
+
+def test_allowed_ref_only_matches_its_repository_and_ref():
+    assert check_pins.check_ref("shreyasajj/ci/actions/x@v1", "", ALLOW) is not None
+    assert check_pins.check_ref("shreyasajj/other/actions/x@latest", "", ALLOW) is not None
+    assert check_pins.check_ref("actions/checkout@latest", "", ALLOW) is not None
+    assert check_pins.check_ref("shreyasajj/ci-fork/x@latest", "", ALLOW) is not None
+    assert check_pins.check_ref("shreyasajj/ci/x@latest", "") is not None
+    # third-party actions still need a SHA and a version comment
+    assert check_pins.check_ref(f"actions/checkout@{SHA}", "# v7.0.1", ALLOW) is None
+    assert check_pins.check_ref(f"actions/checkout@{SHA}", "", ALLOW) is not None
+
+
+def test_parse_allow_ref():
+    assert check_pins.parse_allow_ref("shreyasajj/ci@latest") == ("shreyasajj/ci", "latest")
+    for bad in ("shreyasajj/ci", "shreyasajj@latest", "a/b/c@latest", "a/b@", "a/b@x y"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            check_pins.parse_allow_ref(bad)
+
+
+def test_check_files_passes_allowed_refs(tmp_path):
+    f = tmp_path / "w.yml"
+    f.write_text("- uses: shreyasajj/ci/actions/x@latest\n- uses: o/r@latest\n")
+    problems = check_pins.check_files([f], allowed=ALLOW)
+    assert len(problems) == 1 and "o/r@latest" in problems[0]
+
+
+def test_main_allow_ref_option(tmp_path, capsys):
+    f = tmp_path / "w.yml"
+    f.write_text("- uses: shreyasajj/ci/.github/workflows/python.yml@latest\n")
+    assert check_pins.main([str(f)]) == 1
+    assert check_pins.main(["--allow-ref", "shreyasajj/ci@latest", str(f)]) == 0
+    assert check_pins.main(["--allow-ref", "o/r@v1", "--allow-ref", "shreyasajj/ci@latest", str(f)]) == 0
+    with pytest.raises(SystemExit):
+        check_pins.main(["--allow-ref", "nope", str(f)])
