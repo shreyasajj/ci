@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from coverage_inputs import check_dir, check_file, escape, main
+from coverage_inputs import LAYOUT, check_dir, check_file, escape, main
 
 COBERTURA = Path(__file__).parent / "fixtures" / "cobertura"
 
@@ -77,11 +77,30 @@ def test_check_dir_marks_the_level_and_combined(tmp_path):
     ]
 
 
-def test_check_dir_unknown_artifact_fails_combined_only(tmp_path):
+def test_check_dir_unexpected_layout_fails_closed(tmp_path):
     write(tmp_path / "stray" / "1-x.xml", "<testsuite/>")
-    write(tmp_path / "loose.xml", "<testsuite/>")  # not under */*, the merges never see it
+    write(tmp_path / "loose.xml", "<coverage/>")
     (tmp_path / "ci-coverage-unit-a" / "sub").mkdir(parents=True)
-    assert check_dir(tmp_path)[0] == ["combined"]
+    failed, errors = check_dir(tmp_path)
+    assert failed == ["unit", "combined"]
+    assert errors == [
+        "unexpected folder ci-coverage-unit-a/sub in the downloaded coverage: " + LAYOUT,
+        "unexpected file loose.xml in the downloaded coverage: " + LAYOUT,
+        "unexpected folder stray in the downloaded coverage: " + LAYOUT,
+    ]
+
+
+def test_check_dir_flat_single_artifact_fails(tmp_path):
+    # download-artifact puts the files of a lone matching artifact straight into the path.
+    write(tmp_path / "1-coverage.xml", "<coverage/>")
+    failed, errors = check_dir(tmp_path)
+    assert failed == ["combined"]
+    assert errors == ["unexpected file 1-coverage.xml in the downloaded coverage: " + LAYOUT]
+
+
+def test_check_dir_single_artifact_passes(tmp_path):
+    write(tmp_path / "ci-coverage-unit-unit" / "1-coverage.xml", "<coverage/>")
+    assert check_dir(tmp_path) == ([], [])
 
 
 def test_check_dir_clean_or_missing(tmp_path):

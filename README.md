@@ -90,14 +90,20 @@ Every test level, whether run by a shared workflow or by a repository's own job,
 `CI_RESULTS_DIR` (write JUnit XML there) and `CI_COVERAGE_DIR` (write coverage there, and nothing
 else: any file the coverage globs collect that is not coverage fails the report).
 
-The `report` job of the caller downloads every `ci-*` artifact of the run. That is the whole
-interface, so a hand-written job takes part in the same report:
+The `report` job of the caller downloads every `ci-tests-*` and `ci-coverage-*` artifact of the
+run, each into a folder named after it, whether the run has one such artifact or many. That is the
+whole interface, so a hand-written job takes part in the same report. It should also list the levels
+it runs in a `test-levels` output (comma separated), as the language workflows do: the report then
+fails if the job succeeded but its level left no results, instead of showing the level as not in
+this repository.
 
 ```yaml
   integration:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      test-levels: integration
     services:
       postgres:
         image: postgis/postgis:17-3.5@sha256:<digest>
@@ -133,7 +139,10 @@ caller: every caller ends with a job named `report` that calls `report.yml` with
 other CI jobs, `if: always()` and `needs: ${{ toJSON(needs) }}`. The job inside `report.yml` is
 named `CI passed`, so the check is `report / CI passed` everywhere, and that is the only required
 status check. It fails when any needed job failed or was cancelled, when any level's tests failed
-or left no results, when a coverage file is unusable, or when a gate is not met.
+or left no results, when a coverage file is unusable, or when a gate is not met. It also fails
+closed on what it cannot account for: a level that a successful needed job lists in its
+`test-levels` output but that has no `ci-tests-<level>-*` artifact, and any downloaded file or
+folder that is not inside its own `ci-tests-<level>-<id>` or `ci-coverage-<level>-<id>` folder.
 
 ### How versions resolve
 
@@ -584,6 +593,10 @@ Caller permissions: `contents: read`.
 | `dependency-review` | `true` | Review dependency changes on pull requests. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
+Output: `test-levels`, the levels the call runs, comma separated (such as `unit,,integration`). The
+report fails a level the call lists but that left no test results. node.yml and gradle.yml have the
+same output.
+
 ### node.yml
 
 Same jobs for npm projects (no HA validation). Caller permissions: `contents: read`.
@@ -724,7 +737,9 @@ Runs named checks and writes the lint table.
 ### report
 
 What `report.yml` runs; inputs `title`, `gates` and `needs` (default `{}`) as in report.yml. Needs
-`actions: read` to download the run's artifacts.
+`actions: read` to list and download the run's artifacts. It lists them through the REST API and
+downloads them by id, so each lands in `<dir>/<artifact>/` (download-artifact with a pattern
+extracts a lone match straight into `<dir>`).
 
 ### python-setup, node-setup, gradle-setup, job-env
 
@@ -784,5 +799,6 @@ commit SHA with the version in a comment and must run on node24 (or be composite
 `@latest`: `--allow-ref shreyasajj/ci@latest` and `.github/zizmor-templates.yml` accept that one
 ref and still require a SHA for every other action. This repository's own `ci.yml` runs all of the
 above, the example projects in `examples/` through each language workflow, and the report with
-`combined=100`. Commit messages follow Conventional Commits: they decide the next version. See
+`combined=100`. `selftest-single.yml` runs on pull requests with only the Python example's unit
+level, so its report has exactly one test and one coverage artifact. Commit messages follow Conventional Commits: they decide the next version. See
 `AGENTS.md`.

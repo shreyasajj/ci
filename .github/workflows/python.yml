@@ -69,6 +69,14 @@ on:
         description: Timeout of each job.
         type: number
         default: 30
+    outputs:
+      test-levels:
+        description: >-
+          The test levels this call runs, comma separated (empty items are skipped). The report
+          fails a level that a successful job lists here but that left no test results.
+        value: >-
+          ${{ format('{0},{1},{2}', inputs.unit != '' && 'unit' || '',
+          inputs.component != '' && 'component' || '', inputs.integration != '' && 'integration' || '') }}
 
 permissions: {}
 
