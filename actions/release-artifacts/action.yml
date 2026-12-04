@@ -31,47 +31,64 @@ runs:
         overwrite: true
         if-no-files-found: error
 
-    # An artifact uploaded a moment ago can be listed before it can be downloaded ("No artifacts
-    # found for ID"), so the download is tried up to three times, starting clean each time.
+    # The run's artifact list can lag behind an upload: download-artifact then fails ("No artifacts
+    # found for ID") or quietly finds fewer artifacts, even none. The marker is uploaded last, so
+    # the download is complete once it contains the marker; otherwise it is tried again, up to three
+    # times, starting clean each time.
     - name: Download release artifacts
-      id: try1
       continue-on-error: true
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         pattern: release-*
         path: ${{ inputs.path }}
 
-    - name: Wait before retrying the download
-      if: steps.try1.outcome == 'failure'
+    - name: Check the download is complete
+      id: seen1
+      continue-on-error: true
+      shell: bash
+      env:
+        DIR: ${{ inputs.path }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/release_layout.py" --dir "$DIR" --has-marker
+
+    - name: Wait before downloading again
+      if: steps.seen1.outcome == 'failure'
       shell: bash
       env:
         DIR: ${{ inputs.path }}
       run: |
-        echo "::warning::Release artifact download failed; retrying in 15 seconds."
+        echo "::warning::The release artifact download was incomplete; trying again in 15 seconds."
         rm -rf -- "$DIR"
         sleep 15
 
-    - name: Download release artifacts (second try)
-      id: try2
-      if: steps.try1.outcome == 'failure'
+    - name: Download release artifacts (try 2)
+      if: steps.seen1.outcome == 'failure'
       continue-on-error: true
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         pattern: release-*
         path: ${{ inputs.path }}
 
-    - name: Wait before the last download try
-      if: steps.try2.outcome == 'failure'
+    - name: Check the download is complete (try 2)
+      id: seen2
+      if: steps.seen1.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      env:
+        DIR: ${{ inputs.path }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/release_layout.py" --dir "$DIR" --has-marker
+
+    - name: Wait before downloading again
+      if: steps.seen2.outcome == 'failure'
       shell: bash
       env:
         DIR: ${{ inputs.path }}
       run: |
-        echo "::warning::Release artifact download failed again; retrying in 45 seconds."
+        echo "::warning::The release artifact download was incomplete; trying again in 45 seconds."
         rm -rf -- "$DIR"
         sleep 45
 
-    - name: Download release artifacts (last try)
-      if: steps.try2.outcome == 'failure'
+    - name: Download release artifacts (try 3)
+      if: steps.seen2.outcome == 'failure'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         pattern: release-*
