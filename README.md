@@ -133,6 +133,39 @@ Never put event data (`${{ github.event.* }}`, branch names, pull request titles
 command, a lint command or any other command input: the input is run as a shell command, so that
 is a script injection. Pass such values through `env:` and read them as shell variables.
 
+### Images and kept files
+
+Two optional inputs of python.yml, node.yml and gradle.yml serve level commands that run their
+tests in Docker, or that leave files worth keeping; with them empty nothing changes (their steps
+are skipped).
+
+- **`image-context`** (with `image-file`, `image-tag`, `image-target`, `image-build-args`): each
+  level job builds that image before its tests with `actions/level-image` (docker/build-push-action
+  with a `type=gha` layer cache) and loads it into the runner's docker as `image-tag`; the command
+  sees the name as `CI_IMAGE`. The cache is the repository's GitHub Actions cache, scope
+  `level-image-<image-tag>`, so every job and run that builds the same tag shares it: the level
+  jobs of a run start together, so on a cold cache each builds the image once, and later runs
+  (and pull requests, from the default branch's entries) load the layers instead. A failed cache
+  write never fails the build. A `run:` command cannot do this itself: buildx's GitHub Actions
+  cache needs a token GitHub gives to action steps only. Layers count against the repository's
+  10 GB cache; GitHub evicts the oldest entries beyond it. cpp.yml has no image input: its jobs
+  run in a container, which has no docker. For a level command that builds its own image
+  otherwise, use the loaded one when `CI_IMAGE` is set.
+- **`artifacts`** (also in cpp.yml, and in `test-level` for hand-written jobs): newline list of
+  paths or globs, relative to `working-directory`, a leading `!` excluding. Each level job uploads
+  the matching files as the artifact `files-<id>`, where `<id>` is the level's id (`unit`, or
+  `<name>-unit` for a named call), when its tests end, also when they fail, kept 7 days. The report
+  reads only `ci-tests-*` and `ci-coverage-*` and the release only `release-*`, so these names
+  never reach either. No file matching is a warning, not a failure.
+
+```yaml
+    with:
+      image-context: native/dev
+      image-tag: app-dev
+      integration: sh test/ci-level.sh integration   # runs docker run "$CI_IMAGE" ...
+      artifacts: test/shots/*.png
+```
+
 ### The report job
 
 A job in a reusable workflow can't `need` a job of its caller, so the report and gate live in the
@@ -638,6 +671,10 @@ Caller permissions: `contents: read`.
 | `lint` | `ruff check` and `ruff format --check` | One `name: command` per line; empty skips lint. ruff (pinned) is installed when a check uses it and it isn't installed. |
 | `ha-validate` | `false` | Run hassfest and the HACS validation on the repository root. |
 | `dependency-review` | `true` | Review dependency changes on pull requests. |
+| `image-context` | `""` | Build context of a Docker image, relative to `working-directory`, built with a layer cache before each level's tests and loaded as `image-tag` (see [Images and kept files](#images-and-kept-files)). Empty: no image. |
+| `image-file`, `image-target`, `image-build-args` | `""` | Dockerfile (default `<image-context>/Dockerfile`), stage, and newline `KEY=VALUE` build arguments. |
+| `image-tag` | `ci-image` | Name the image is loaded under (`CI_IMAGE`) and the key of its cache. |
+| `artifacts` | `""` | Paths or globs, relative to `working-directory`, each level job uploads as `files-<id>` when its tests end, also on failure. Empty: nothing. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 Output: `test-levels`, the levels the call runs, comma separated (such as `unit,,integration`). The
@@ -657,6 +694,7 @@ Same jobs for npm projects (no HA validation). Caller permissions: `contents: re
 | `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
 | `lint` | `lint: npm run lint` | One `name: command` per line; empty skips lint. |
 | `dependency-review` | `true` | As in python.yml. |
+| `image-context`, `image-file`, `image-tag`, `image-target`, `image-build-args`, `artifacts` | | As in python.yml. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 ### gradle.yml
@@ -674,6 +712,7 @@ Same jobs for Gradle and Android projects. Caller permissions: `contents: read`.
 | `coverage` | JaCoCo, Kover and AGP report globs | Newline list of globs, relative to `working-directory`, of the coverage XML files to keep. |
 | `lint` | `android lint: ./gradlew lint` | One `name: command` per line; empty skips lint. |
 | `dependency-review` | `true` | As in python.yml. |
+| `image-context`, `image-file`, `image-tag`, `image-target`, `image-build-args`, `artifacts` | | As in python.yml. |
 | `timeout-minutes` | `45` | Timeout of each job. |
 
 Gradle's cache is written only by pushes to the default branch; other runs read it.
@@ -699,6 +738,7 @@ dependencies. Caller permissions: `contents: read`.
 | `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
 | `expected-unit`, `expected-component`, `expected-integration` | `""` | Newline list of test names that must appear in that level's results (`test-level`'s `expected`), so a test that skips itself fails the level. |
 | `lint` | `""` | One `name: command` per line; empty skips lint. |
+| `artifacts` | `""` | As in python.yml. There is no image input: the jobs run in a container, which has no docker. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 ```yaml
@@ -812,6 +852,22 @@ Runs one test level and uploads its artifacts ([contract](#the-test-level-contra
 | `coverage` | `*.xml`, `*.info` and `lcov*` under `$CI_COVERAGE_DIR` | Newline list of globs of the coverage files to keep. |
 | `working-directory` | `.` | Directory the command runs in and the globs are relative to. |
 | `expected` | `""` | Newline list of test names that must appear in the results; a missing one is a failed row. |
+| `artifacts` | `""` | Newline list of paths or globs, relative to `working-directory` (`!` excludes), uploaded as `files-<id>` when the tests end, also when they fail. |
+
+### level-image
+
+Builds a Docker image with a GitHub Actions layer cache and loads it into the runner's docker
+([Images and kept files](#images-and-kept-files)); the rest of the job sees its name as `CI_IMAGE`.
+Needs no permission beyond the job's.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `context` | required | Build context, relative to `working-directory`. |
+| `file` | `""` | Dockerfile; empty: `<context>/Dockerfile`. |
+| `tag` | `ci-image` | Name the image is loaded under; must be a valid Docker image name. |
+| `target`, `build-args` | `""` | Stage to build; newline `KEY=VALUE` build arguments. |
+| `working-directory` | `.` | Directory `context` and `file` are relative to. |
+| `cache-scope` | `level-image-<tag>` | Scope of the cache entries. |
 
 ### run-checks
 
@@ -910,7 +966,11 @@ ref and still require a SHA for every other action. This repository's own `ci.ym
 above, the example projects in `examples/` through each language workflow, and the report with
 `combined=100`. `examples/cpp` runs through cpp.yml twice: in a bare `ubuntu:24.04` container (lint,
 unit and integration, with `setup`, `setup-lint` and `env`), and on the runner (lint only, which
-checks that it is not in a container). `selftest-single.yml` runs on pull requests with only the Python example's unit
+checks that it is not in a container). `selftest-level-extras.yml` runs on pull requests: it
+builds `examples/image` twice in a fresh cache scope on two runners and checks the second got the
+first one's layer, calls node.yml with every image input and `artifacts` and once without them,
+keeps files from a level that fails on purpose, and checks exactly the expected `files-*`
+artifacts exist. `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.
