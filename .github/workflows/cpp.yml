@@ -1,0 +1,291 @@
+name: C++
+
+# Lint and one job per test level for projects that build in a container image, such as C++/Qt
+# with CMake, CTest and gcovr. Every job runs the same steps: bootstrap (in a container), check
+# out, env, setup, then the level's command through actions/test-level.
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: >-
+          Distinguishes several calls of this workflow in one caller; it becomes part of the
+          artifact names, so each call needs its own.
+        type: string
+        default: ""
+      container:
+        description: >-
+          Image every job runs in, pinned by digest (image@sha256:<digest>); an image without a
+          digest is refused. Empty means the jobs run on the runner directly and bootstrap is
+          skipped.
+        type: string
+        default: ""
+      bootstrap:
+        description: >-
+          Shell command (sh) run as the image's user in the container before the checkout. It must
+          leave git (so the checkout is a repository), python3 (for the shared actions) and bash.
+          The default suits Debian and Ubuntu images that run as root.
+        type: string
+        default: >-
+          apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y
+          --no-install-recommends ca-certificates git python3
+      setup:
+        description: >-
+          Shell command run after the checkout in every job, such as installing the build
+          dependencies. Empty means nothing to set up.
+        type: string
+        default: ""
+      setup-lint:
+        description: Replaces setup in the lint job when not empty.
+        type: string
+        default: ""
+      setup-unit:
+        description: Replaces setup in the unit job when not empty.
+        type: string
+        default: ""
+      setup-component:
+        description: Replaces setup in the component job when not empty.
+        type: string
+        default: ""
+      setup-integration:
+        description: Replaces setup in the integration job when not empty.
+        type: string
+        default: ""
+      working-directory:
+        description: Directory of the project; every command runs in it.
+        type: string
+        default: "."
+      env:
+        description: Newline list of KEY=VALUE environment variables set in every job.
+        type: string
+        default: ""
+      unit:
+        description: >-
+          Shell command that builds and runs the unit tests. It writes JUnit XML into
+          $CI_RESULTS_DIR and coverage (Cobertura or LCOV) into $CI_COVERAGE_DIR. Empty means no
+          unit tests.
+        type: string
+        default: ""
+      component:
+        description: >-
+          Shell command that runs the component tests, with the same contract as unit. Empty
+          means no component tests.
+        type: string
+        default: ""
+      integration:
+        description: >-
+          Shell command that runs the integration tests, with the same contract as unit. Empty
+          means no integration tests.
+        type: string
+        default: ""
+      expected-unit:
+        description: >-
+          Newline list of test names that must appear in the unit results (test-level's
+          expected), so a test that skips itself fails the level instead.
+        type: string
+        default: ""
+      expected-component:
+        description: As expected-unit, for the component results.
+        type: string
+        default: ""
+      expected-integration:
+        description: As expected-unit, for the integration results.
+        type: string
+        default: ""
+      lint:
+        description: "One `name: command` per line for run-checks. Empty skips lint."
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Timeout of each job.
+        type: number
+        default: 30
+    outputs:
+      test-levels:
+        description: >-
+          The test levels this call runs, comma separated (empty items are skipped). The report
+          fails a level that a successful job lists here but that left no test results.
+        value: >-
+          ${{ format('{0},{1},{2}', inputs.unit != '' && 'unit' || '',
+          inputs.component != '' && 'component' || '', inputs.integration != '' && 'integration' || '') }}
+
+permissions: {}
+
+jobs:
+  lint:
+    if: inputs.lint != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # An image without a digest becomes a name that cannot be pulled, so the job fails at once.
+    container: ${{ inputs.container != '' && !contains(inputs.container, '@sha256:') && 'refused/container-input-must-be-pinned-by-sha256-digest' || inputs.container }} # zizmor: ignore[unpinned-images]
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Bootstrap the container
+        if: inputs.container != ''
+        shell: sh
+        working-directory: /
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: sh -ec "$BOOTSTRAP"
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The workspace belongs to the runner's user, not the container's, so git refuses it.
+      - name: Trust the checkout
+        if: inputs.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Set the job environment
+        uses: $/actions/job-env
+        with:
+          env: ${{ inputs.env }}
+      - name: Set up
+        if: inputs.setup-lint != '' || inputs.setup != ''
+        env:
+          SETUP: ${{ inputs.setup-lint != '' && inputs.setup-lint || inputs.setup }}
+        run: bash -eo pipefail -c "$SETUP"
+      - name: Lint
+        uses: $/actions/run-checks
+        with:
+          checks: ${{ inputs.lint }}
+          title: ${{ inputs.name != '' && format('Lint ({0})', inputs.name) || 'Lint' }}
+          working-directory: ${{ inputs.working-directory }}
+
+  unit:
+    if: inputs.unit != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # An image without a digest becomes a name that cannot be pulled, so the job fails at once.
+    container: ${{ inputs.container != '' && !contains(inputs.container, '@sha256:') && 'refused/container-input-must-be-pinned-by-sha256-digest' || inputs.container }} # zizmor: ignore[unpinned-images]
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Bootstrap the container
+        if: inputs.container != ''
+        shell: sh
+        working-directory: /
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: sh -ec "$BOOTSTRAP"
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout
+        if: inputs.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Set the job environment
+        uses: $/actions/job-env
+        with:
+          env: ${{ inputs.env }}
+      - name: Set up
+        if: inputs.setup-unit != '' || inputs.setup != ''
+        env:
+          SETUP: ${{ inputs.setup-unit != '' && inputs.setup-unit || inputs.setup }}
+        run: bash -eo pipefail -c "$SETUP"
+      - name: Unit tests
+        uses: $/actions/test-level
+        with:
+          level: unit
+          id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: ${{ inputs.unit }}
+          expected: ${{ inputs.expected-unit }}
+
+  component:
+    if: inputs.component != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # An image without a digest becomes a name that cannot be pulled, so the job fails at once.
+    container: ${{ inputs.container != '' && !contains(inputs.container, '@sha256:') && 'refused/container-input-must-be-pinned-by-sha256-digest' || inputs.container }} # zizmor: ignore[unpinned-images]
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Bootstrap the container
+        if: inputs.container != ''
+        shell: sh
+        working-directory: /
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: sh -ec "$BOOTSTRAP"
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout
+        if: inputs.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Set the job environment
+        uses: $/actions/job-env
+        with:
+          env: ${{ inputs.env }}
+      - name: Set up
+        if: inputs.setup-component != '' || inputs.setup != ''
+        env:
+          SETUP: ${{ inputs.setup-component != '' && inputs.setup-component || inputs.setup }}
+        run: bash -eo pipefail -c "$SETUP"
+      - name: Component tests
+        uses: $/actions/test-level
+        with:
+          level: component
+          id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: ${{ inputs.component }}
+          expected: ${{ inputs.expected-component }}
+
+  integration:
+    if: inputs.integration != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # An image without a digest becomes a name that cannot be pulled, so the job fails at once.
+    container: ${{ inputs.container != '' && !contains(inputs.container, '@sha256:') && 'refused/container-input-must-be-pinned-by-sha256-digest' || inputs.container }} # zizmor: ignore[unpinned-images]
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Bootstrap the container
+        if: inputs.container != ''
+        shell: sh
+        working-directory: /
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: sh -ec "$BOOTSTRAP"
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout
+        if: inputs.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Set the job environment
+        uses: $/actions/job-env
+        with:
+          env: ${{ inputs.env }}
+      - name: Set up
+        if: inputs.setup-integration != '' || inputs.setup != ''
+        env:
+          SETUP: ${{ inputs.setup-integration != '' && inputs.setup-integration || inputs.setup }}
+        run: bash -eo pipefail -c "$SETUP"
+      - name: Integration tests
+        uses: $/actions/test-level
+        with:
+          level: integration
+          id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
+          working-directory: ${{ inputs.working-directory }}
+          command: ${{ inputs.integration }}
+          expected: ${{ inputs.expected-integration }}
