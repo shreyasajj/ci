@@ -77,8 +77,41 @@ jobs:
         compile: ./gradlew compileKotlin
       dependency-review: false
 
+  # In a bare ubuntu container: bootstrap, safe.directory, setup and setup-lint, env, unit and
+  # integration (whose coverage together is 100%).
+  example-cpp:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: example-cpp
+      container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      working-directory: examples/cpp
+      env: |
+        EXAMPLE_ENV_CHECK=set by job-env
+      setup: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ gcovr
+      setup-lint: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang-format
+      lint: |
+        in the container: test -e /.dockerenv
+        env: test "$EXAMPLE_ENV_CHECK" = "set by job-env"
+        clang-format: git ls-files '*.cpp' '*.h' | xargs clang-format --dry-run --Werror
+      unit: sh run-level.sh unit
+      integration: sh run-level.sh integration
+
+  # Without a container: the jobs run on the runner and bootstrap is skipped.
+  example-cpp-runner:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: example-cpp-runner
+      working-directory: examples/cpp
+      lint: |
+        on the runner: test ! -e /.dockerenv
+        build and test: cmake -S . -B build && cmake --build build && ctest --test-dir build
+
   report:
-    needs: [self, example-python, example-node, example-gradle]
+    needs: [self, example-python, example-node, example-gradle, example-cpp, example-cpp-runner]
     if: always()
     permissions:
       contents: read
