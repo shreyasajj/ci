@@ -89,7 +89,7 @@ jobs:
       working-directory: examples/cpp
       env: |
         EXAMPLE_ENV_CHECK=set by job-env
-      setup: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake g++ gcovr
+      setup: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake make g++ gcovr
       setup-lint: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang-format
       lint: |
         in the container: test -e /.dockerenv
