@@ -8,3 +8,4 @@ coverage.xml
 node_modules/
 examples/gradle/.gradle/
 examples/gradle/build/
+examples/cpp/build/
