@@ -15,7 +15,8 @@ Every repository that uses it gets:
   pull requests.
 
 Python (pytest), Node (Vitest, Jest, `node --test`) and Gradle/Android projects have a ready-made
-workflow. Anything else can write its own jobs and still take part in the same report through the
+workflow, and so do projects that build in a container image, such as C++/Qt with CMake, CTest and
+gcovr. Anything else can write its own jobs and still take part in the same report through the
 [test-level contract](#the-test-level-contract).
 
 ## Contents
@@ -68,12 +69,12 @@ workflow. Anything else can write its own jobs and still take part in the same r
 
 ```
 caller ci.yml
-  ci        -> python.yml / node.yml / gradle.yml   lint, unit, component, integration, ...
-  (own jobs, e.g. with a database service)          ending with actions/test-level
-  report    -> report.yml                           tables + gates; the job "report / CI passed"
-  version   -> next-version.yml                     pushes to the default branch only
-  build     (the caller's own job)                  builds the assets with the version
-  publish   -> publish.yml                          tags and creates the GitHub release
+  ci        -> python.yml / node.yml / gradle.yml / cpp.yml   lint, unit, component, integration, ...
+  (own jobs, e.g. with a database service)                    ending with actions/test-level
+  report    -> report.yml                                     tables + gates; the job "report / CI passed"
+  version   -> next-version.yml                               pushes to the default branch only
+  build     (the caller's own job)                            builds the assets with the version
+  publish   -> publish.yml                                    tags and creates the GitHub release
 ```
 
 ### The test-level contract
@@ -239,8 +240,8 @@ Percentages are cut, not rounded, so 99.96% shows as 99.9%.
 
 ## Test commands per tool
 
-`python.yml` and `gradle.yml` build the command for you; `node.yml` and hand-written jobs give the
-full command. Each command writes JUnit XML into `$CI_RESULTS_DIR` and coverage into
+`python.yml` and `gradle.yml` build the command for you; `node.yml`, `cpp.yml` and hand-written jobs
+give the full command. Each command writes JUnit XML into `$CI_RESULTS_DIR` and coverage into
 `$CI_COVERAGE_DIR`.
 
 **Coverage formats:** LCOV and XML (Cobertura, JaCoCo, Kover, OpenCover, Clover). JSON coverage
@@ -321,6 +322,44 @@ JaCoCo and Kover name source files by package only; `test-level` resolves them t
 by searching the Gradle build (`scripts/jacoco_paths.py`) and prints a warning for any file it
 can't place. With `--continue`, a level whose tests fail may have no coverage (Gradle skips the
 report task of failed tests); the report marks it incomplete.
+
+### CTest and gcovr (cpp.yml)
+
+For a CMake project built with gcov coverage (`--coverage`), give each level a script such as
+this (from plasma-ambient's `ci/run-level.sh`; `examples/cpp/run-level.sh` is the same):
+
+```sh
+level=$1
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DPROJECT_COVERAGE=ON
+cmake --build build -j"$(nproc)"
+find build -name '*.gcda' -delete
+status=0
+ctest --test-dir build -L "$level" --output-on-failure \
+      --output-junit "$(realpath "$CI_RESULTS_DIR")/$level.xml" || status=$?
+gcovr --root . --filter src/ --exclude-noncode-lines \
+      --cobertura "$CI_COVERAGE_DIR/coverage.xml" --print-summary build
+exit "$status"
+```
+
+and call it as `unit: sh ci/run-level.sh unit` and so on.
+
+- Give every test its level as a CTest label (`set_tests_properties(<test> PROPERTIES LABELS unit)`),
+  so `ctest -L <level>` runs that level only.
+- `--output-junit` is relative to the build directory, so pass an absolute path.
+- Deleting the `.gcda` files before the tests keeps the counts of an earlier run out of a reused
+  build directory. gcovr reads the `.gcno` file of every compiled file, so a compiled file no test
+  runs counts as 0%; a file that is not compiled into any target is not counted at all.
+- The tests' status is kept and the coverage is written even when they fail.
+- `--exclude-noncode-lines` drops lines that hold no code (lone braces), to which GCC attributes
+  exception clean-up.
+- gcovr names files relative to `--root` and writes the root, as given, into `<sources>`. With a
+  relative root (`--root .`) the report shows those relative names, and they merge with other
+  jobs' coverage of the same files, from the runner or from a container. With an absolute root
+  inside a container they start with the container's workspace, `/__w/<repo>/<repo>/`; the report
+  makes only the runner's workspace relative, so it shows them as they are and they merge only
+  with coverage from containers.
+- Qt tests that need no display run with `QT_QPA_PLATFORM=offscreen`; tests that use D-Bus run
+  under `dbus-run-session --`, so they get a private session bus.
 
 ## Coverage gates
 
@@ -464,8 +503,8 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
   Autofix stays `outdated` is retried on every run and only logged, never turned into an issue.
 - **Secret scanning** with push protection on public repositories (`setup_repo.py` turns it on);
   `secret-scan.yml` (gitleaks over the whole history) for private ones.
-- **Dependency review** on pull requests in each language workflow (`dependency-review` input;
-  public repositories only).
+- **Dependency review** on pull requests in python.yml, node.yml and gradle.yml
+  (`dependency-review` input; public repositories only).
 
 ## The GitHub App
 
@@ -602,8 +641,8 @@ Caller permissions: `contents: read`.
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 Output: `test-levels`, the levels the call runs, comma separated (such as `unit,,integration`). The
-report fails a level the call lists but that left no test results. node.yml and gradle.yml have the
-same output.
+report fails a level the call lists but that left no test results. node.yml, gradle.yml and cpp.yml
+have the same output.
 
 ### node.yml
 
@@ -638,6 +677,48 @@ Same jobs for Gradle and Android projects. Caller permissions: `contents: read`.
 | `timeout-minutes` | `45` | Timeout of each job. |
 
 Gradle's cache is written only by pushes to the default branch; other runs read it.
+
+### cpp.yml
+
+Lint and one job per test level for projects that build in a container image, such as C++/Qt
+with CMake and CTest (see [CTest and gcovr](#ctest-and-gcovr-cppyml)). Every job runs, in order:
+`bootstrap` (in a container only), the checkout, `git config --global --add safe.directory` on the
+workspace (in a container only: it belongs to the runner's user, so git would refuse it), `env`,
+`setup` (or the job's own `setup-<job>`), then the lint checks or the level's command through
+`test-level`. There is no dependency review: GitHub's dependency graph does not read CMake or apt
+dependencies. Caller permissions: `contents: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `name` | `""` | As in python.yml. |
+| `container` | `""` | Image every job runs in, pinned by digest (`ubuntu:24.04@sha256:<digest>`); an image without `@sha256:` is refused (its jobs fail to pull it). Empty: the jobs run on the runner and `bootstrap` is skipped. |
+| `bootstrap` | installs `ca-certificates`, `git` and `python3` with apt | Shell command (`sh`) run in the container before the checkout, as the image's user (root for most images). It must leave `git` (so the checkout is a repository), `python3` (for the shared actions) and `bash`. The default suits Debian and Ubuntu images. |
+| `setup` | `""` | Shell command run after the checkout in every job, such as installing the build dependencies. Runs as root in a container; on the runner use `sudo` for apt. |
+| `setup-lint`, `setup-unit`, `setup-component`, `setup-integration` | `""` | Replaces `setup` in that job when not empty. |
+| `working-directory`, `env` | | As in python.yml. |
+| `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
+| `expected-unit`, `expected-component`, `expected-integration` | `""` | Newline list of test names that must appear in that level's results (`test-level`'s `expected`), so a test that skips itself fails the level. |
+| `lint` | `""` | One `name: command` per line; empty skips lint. |
+| `timeout-minutes` | `30` | Timeout of each job. |
+
+```yaml
+  ci:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    with:
+      container: ubuntu:24.04@sha256:<digest>
+      setup: sh ci/setup.sh test
+      setup-lint: sh ci/setup.sh lint
+      lint: |
+        clang-format: git ls-files '*.cpp' '*.h' | xargs clang-format --dry-run --Werror
+      unit: sh ci/run-level.sh unit
+      component: sh ci/run-level.sh component
+      integration: sh ci/run-level.sh integration
+```
+
+The checks are then `ci / lint`, `ci / unit` and so on. A second call (another Qt version, a
+second project in the repository) needs a job id and `name` of its own, such as `qt-release`.
 
 ### report.yml
 
@@ -827,7 +908,9 @@ commit SHA with the version in a comment and must run on node24 (or be composite
 `@latest`: `--allow-ref shreyasajj/ci@latest` and `.github/zizmor-templates.yml` accept that one
 ref and still require a SHA for every other action. This repository's own `ci.yml` runs all of the
 above, the example projects in `examples/` through each language workflow, and the report with
-`combined=100`. `selftest-single.yml` runs on pull requests with only the Python example's unit
+`combined=100`. `examples/cpp` runs through cpp.yml twice: in a bare `ubuntu:24.04` container (lint,
+unit and integration, with `setup`, `setup-lint` and `env`), and on the runner (lint only, which
+checks that it is not in a container). `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.
