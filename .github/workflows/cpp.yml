@@ -95,6 +95,14 @@ on:
         description: "One `name: command` per line for run-checks. Empty skips lint."
         type: string
         default: ""
+      artifacts:
+        description: >-
+          Newline list of paths or globs, relative to working-directory, of files each level job
+          keeps (such as screenshots): uploaded as the artifact files-<id> (<id> as the level's
+          test artifacts, such as unit or <name>-unit) when its tests end, also when they fail.
+          The report does not read them. Empty means nothing is uploaded.
+        type: string
+        default: ""
       timeout-minutes:
         description: Timeout of each job.
         type: number
@@ -197,6 +205,7 @@ jobs:
           level: unit
           id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
           working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
           command: ${{ inputs.unit }}
           expected: ${{ inputs.expected-unit }}
 
@@ -242,6 +251,7 @@ jobs:
           level: component
           id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
           working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
           command: ${{ inputs.component }}
           expected: ${{ inputs.expected-component }}
 
@@ -287,5 +297,6 @@ jobs:
           level: integration
           id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
           working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
           command: ${{ inputs.integration }}
           expected: ${{ inputs.expected-integration }}

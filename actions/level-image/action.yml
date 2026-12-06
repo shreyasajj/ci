@@ -1,0 +1,95 @@
+name: Level image
+description: >-
+  Build a Docker image with a GitHub Actions layer cache and load it into the runner's docker, so
+  a test level's command can run it. The level workflows run it before the tests when their
+  image-context input is set.
+inputs:
+  context:
+    description: Build context, relative to working-directory.
+    required: true
+  file:
+    description: Dockerfile, relative to working-directory. Empty means <context>/Dockerfile.
+    default: ""
+  tag:
+    description: Name the image is loaded under; the rest of the job sees it as CI_IMAGE.
+    default: ci-image
+  target:
+    description: Stage of a multi-stage Dockerfile to build. Empty means the last stage.
+    default: ""
+  build-args:
+    description: Newline list of KEY=VALUE build arguments.
+    default: ""
+  working-directory:
+    description: Directory context and file are relative to.
+    default: "."
+  cache-scope:
+    description: >-
+      Scope of the cache in the repository's GitHub Actions cache. Empty means level-image-<tag>,
+      shared by every job and run that builds the same tag.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Resolve the build inputs
+      id: paths
+      shell: bash
+      env:
+        INPUT_CONTEXT: ${{ inputs.context }}
+        INPUT_FILE: ${{ inputs.file }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_SCOPE: ${{ inputs.cache-scope }}
+        INPUT_CWD: ${{ inputs.working-directory }}
+      run: |
+        # A Docker reference: lower-case name, optional registry port and tag; no spaces or
+        # newlines, so it is safe in the job environment.
+        case "$INPUT_TAG" in
+          "" | *[!A-Za-z0-9._/:-]*) valid=false ;;
+          *) printf '%s\n' "$INPUT_TAG" \
+               | grep -Eqx '([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+)?' \
+               && valid=true || valid=false ;;
+        esac
+        if [ "$valid" != true ]; then
+          echo "::error::the image tag is not a valid Docker image name"
+          exit 2
+        fi
+        cd "$INPUT_CWD"
+        context="$(realpath -e -- "$INPUT_CONTEXT")"
+        file=""
+        if [ -n "$INPUT_FILE" ]; then
+          file="$(realpath -e -- "$INPUT_FILE")"
+        fi
+        {
+          echo "context=$context"
+          echo "file=$file"
+          echo "scope=${INPUT_SCOPE:-level-image-$INPUT_TAG}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    # The cache export never fails the build (ignore-error): a level runs without a cache rather
+    # than not at all. The build record is not uploaded: the run's artifacts stay the report's.
+    - name: Build the image
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: "false"
+      with:
+        context: ${{ steps.paths.outputs.context }}
+        file: ${{ steps.paths.outputs.file }}
+        target: ${{ inputs.target }}
+        build-args: ${{ inputs.build-args }}
+        tags: ${{ inputs.tag }}
+        load: true
+        push: false
+        provenance: false
+        sbom: false
+        cache-from: type=gha,scope=${{ steps.paths.outputs.scope }}
+        cache-to: type=gha,mode=max,scope=${{ steps.paths.outputs.scope }},ignore-error=true
+
+    - name: Name the image for the rest of the job
+      shell: bash
+      env:
+        INPUT_TAG: ${{ inputs.tag }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/env_lines.py" --lines "CI_IMAGE=$INPUT_TAG"
+        docker image inspect --format 'Loaded {{.Id}} ({{.Size}} bytes) as '"$INPUT_TAG" "$INPUT_TAG"
