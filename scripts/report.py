@@ -344,7 +344,7 @@ def _load_tests(
     results: Path, root: str, planned: Iterable[str] = ()
 ) -> tuple[dict[str, LevelResult | None], list[str]]:
     """The results of each level, and one problem per entry that is not a test artifact folder
-    and per planned artifact whose folder is missing (download-artifact only warns about those).
+    and per planned artifact whose folder is missing (a download that failed).
 
     Anything else, such as the files of a lone artifact extracted straight into results, would
     otherwise be ignored and its level reported as not in this repository.

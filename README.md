@@ -156,7 +156,8 @@ are skipped).
   the matching files as the artifact `files-<id>`, where `<id>` is the level's id (`unit`, or
   `<name>-unit` for a named call), when its tests end, also when they fail, kept 7 days. The report
   reads only `ci-tests-*` and `ci-coverage-*` and the release only `release-*`, so these names
-  never reach either. No file matching is a warning, not a failure.
+  never reach either. No file matching is a warning, not a failure. A re-run of the level job
+  replaces the earlier attempt's `files-<id>` (`overwrite: true`), so the run keeps one per level.
 
 ```yaml
     with:
@@ -433,7 +434,9 @@ hand-made tag.
    The notes list the commit subjects grouped under Breaking changes, Features, Fixes and Other,
    at most 200 of them (the newest), followed by "… and N more commits" when there are more.
 2. The caller's own `build` job builds the assets with that version and uploads them as artifacts
-   named `release-*`.
+   named `release-*`, with `overwrite: true` as in the templates: a re-run of `build` then
+   replaces the earlier attempt's artifact. Without it the run keeps both, and publish's
+   download-artifact takes the one with the higher id, which is not always the newer one.
 3. `publish.yml` tags `vX.Y.Z` at the commit and creates the GitHub release with every `release-*`
    artifact attached (marked latest).
 
@@ -894,10 +897,12 @@ Runs named checks and writes the lint table.
 ### report
 
 What `report.yml` runs; inputs `title`, `gates` and `needs` (default `{}`) as in report.yml. Needs
-`actions: read` to list and download the run's artifacts. It lists them through the REST API and
-downloads them by id, so each lands in `<dir>/<artifact>/` (download-artifact with a pattern
-extracts a lone match straight into `<dir>`). An artifact it listed whose folder is missing after
-the download fails the report.
+`actions: read` to list and download the run's artifacts. It lists them through the REST API,
+takes each name from the latest attempt (see [Re-runs](#the-report-job)), and downloads each
+through the REST API into `<dir>/<artifact>/`, checking it against the listed digest.
+download-artifact is not used: even by id it keeps only the highest id of each name, which drops
+a re-run's artifact when its id is lower. An artifact it picked whose folder is missing after the
+download fails the report.
 
 ### python-setup, node-setup, gradle-setup, job-env
 
@@ -948,6 +953,9 @@ The run's artifact list can lag behind an upload, and download-artifact then fai
 finds fewer artifacts, even none. The marker is uploaded last, so a download without it is
 incomplete: it is tried up to three times (after 15 and 45 seconds), starting clean each time,
 and the job fails if the marker is still missing, rather than publish a release without its files.
+download-artifact keeps only the highest id of each name, and ids do not follow the attempts, so
+two `release-*` artifacts of one name (a re-run `build` that uploads without `overwrite: true`)
+can publish the earlier attempt's file; the marker itself is uploaded with `overwrite: true`.
 
 ## Developing this repository
 

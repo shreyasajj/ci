@@ -15,12 +15,11 @@ inputs:
 runs:
   using: composite
   steps:
-    # download-artifact extracts a lone matching artifact straight into `path` and several into
-    # `path/<name>/`, so with a pattern the layout would depend on how many artifacts match. The
-    # report lists the run's artifacts itself and downloads them by id into a path where each one
-    # always ends up in `<dir>/<name>/` (scripts/artifact_plan.py). The listing covers every attempt
-    # of the run; the plan takes each name from the latest attempt that uploaded it.
-    - name: List artifacts
+    # The run's artifacts of every attempt are listed through the REST API, and
+    # scripts/artifact_plan.py takes each name from the latest attempt that uploaded it and
+    # downloads it into `<dir>/<name>/`. download-artifact is not used: even by id it keeps only
+    # the highest id of each name, which drops a re-run's artifact when its id is lower.
+    - name: Download artifacts
       id: plan
       shell: bash
       env:
@@ -30,23 +29,10 @@ runs:
         WORKSPACE: ${{ github.workspace }}
       run: |
         gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
-          --jq '.artifacts[] | "\(.id)\t\(.name)\t\(.created_at)\t\(.expired)"' > "$RUNNER_TEMP/ci-artifacts.tsv"
+          --jq '.artifacts[] | "\(.id)\t\(.name)\t\(.created_at)\t\(.expired)\t\(.digest)"' \
+          > "$RUNNER_TEMP/ci-artifacts.tsv"
         python3 "$GITHUB_ACTION_PATH/../../scripts/artifact_plan.py" \
-          --listing "$RUNNER_TEMP/ci-artifacts.tsv" --dir "$WORKSPACE/.ci-report"
-
-    - name: Download test results
-      if: steps.plan.outputs.tests-ids != ''
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ steps.plan.outputs.tests-ids }}
-        path: ${{ steps.plan.outputs.tests-path }}
-
-    - name: Download coverage
-      if: steps.plan.outputs.coverage-ids != ''
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-      with:
-        artifact-ids: ${{ steps.plan.outputs.coverage-ids }}
-        path: ${{ steps.plan.outputs.coverage-path }}
+          --listing "$RUNNER_TEMP/ci-artifacts.tsv" --dir "$WORKSPACE/.ci-report" --download "$REPOSITORY"
 
     # ReportGenerator skips a file it cannot read and still succeeds, so every downloaded coverage
     # file is checked first; a bad one fails its level and combined through --coverage-failed.

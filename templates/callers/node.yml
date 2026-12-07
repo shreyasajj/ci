@@ -89,6 +89,7 @@ jobs:
         with:
           name: release-npm
           path: dist-release/*.tgz
+          overwrite: true # a re-run of build replaces the earlier attempt's artifact
           if-no-files-found: error
 
   publish:

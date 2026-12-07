@@ -104,6 +104,7 @@ jobs:
         with:
           name: release-apk
           path: app/build/outputs/apk/release/*.apk
+          overwrite: true # a re-run of build replaces the earlier attempt's artifact
           if-no-files-found: error
 
   publish:
