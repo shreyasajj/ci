@@ -178,6 +178,15 @@ closed on what it cannot account for: a level that a successful needed job lists
 `test-levels` output but that has no `ci-tests-<level>-*` artifact, and any downloaded file or
 folder that is not inside its own `ci-tests-<level>-<id>` or `ci-coverage-<level>-<id>` folder.
 
+**Re-runs.** "Re-run failed jobs" keeps the artifacts of the jobs it does not re-run, and a
+re-run job uploads its artifacts again under the same names. The report takes each name from the
+latest attempt that uploaded it, so after re-running a failed level it combines that level's new
+results with the earlier attempt's results of the others. GitHub gives artifacts no attempt number
+and their ids do not grow with time (a re-run's artifact often has a lower id than the one it
+replaces), so "latest" means the newest `created_at`, and the higher id only breaks a tie. If that
+artifact has expired, its results count as missing; an older attempt's artifact is never used
+instead.
+
 ### How versions resolve
 
 The workflows call this repository's actions with the self-repository syntax,
@@ -453,7 +462,10 @@ on them.
 
 **Recovery.** If the release or the tag move fails, use **Re-run failed jobs**, not "Re-run all
 jobs". The re-run keeps the computed version and sees the tag at this commit; a full re-run
-computes `release=false` because the commit is already tagged.
+computes `release=false` because the commit is already tagged. If a test level failed, so that
+`report / CI passed` failed and nothing was released, "Re-run failed jobs" is also the way to go:
+it re-runs the level, the report (which reads the level's new results, see
+[Re-runs](#the-report-job)) and then the release.
 
 Releases are created with `GITHUB_TOKEN`, so they do **not** trigger `on: release` workflows in the
 same repository. Do follow-up work (pushing an image, deploying) in the `build` job or in a job after
