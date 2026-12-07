@@ -71,6 +71,38 @@ on:
         description: Review dependency changes on pull requests.
         type: boolean
         default: true
+      image-context:
+        description: >-
+          Build context of a Docker image, relative to working-directory, built in each level job
+          before its tests with a GitHub Actions layer cache shared by the jobs and runs that
+          build the same image-tag, and loaded into the runner's docker as image-tag (the
+          command sees it as CI_IMAGE). Empty means no image.
+        type: string
+        default: ""
+      image-file:
+        description: Dockerfile of the image, relative to working-directory. Empty means <image-context>/Dockerfile.
+        type: string
+        default: ""
+      image-tag:
+        description: Name the image is loaded under, and the key of its cache.
+        type: string
+        default: ci-image
+      image-target:
+        description: Stage of a multi-stage Dockerfile to build. Empty means the last stage.
+        type: string
+        default: ""
+      image-build-args:
+        description: Newline list of KEY=VALUE build arguments of the image.
+        type: string
+        default: ""
+      artifacts:
+        description: >-
+          Newline list of paths or globs, relative to working-directory, of files each level job
+          keeps (such as screenshots): uploaded as the artifact files-<id> (<id> as the level's
+          test artifacts, such as unit or <name>-unit) when its tests end, also when they fail.
+          The report does not read them. Empty means nothing is uploaded.
+        type: string
+        default: ""
       timeout-minutes:
         description: Timeout of each job.
         type: number
@@ -139,12 +171,23 @@ jobs:
           android-sdk-packages: ${{ inputs.android-sdk-packages }}
           apt-packages: ${{ inputs.apt-packages }}
           env: ${{ inputs.env }}
+      - name: Build the image
+        if: inputs.image-context != ''
+        uses: $/actions/level-image
+        with:
+          context: ${{ inputs.image-context }}
+          file: ${{ inputs.image-file }}
+          tag: ${{ inputs.image-tag }}
+          target: ${{ inputs.image-target }}
+          build-args: ${{ inputs.image-build-args }}
+          working-directory: ${{ inputs.working-directory }}
       - name: Unit tests
         uses: $/actions/test-level
         with:
           level: unit
           id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
           working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
           command: ./gradlew ${{ inputs.unit }} --continue
           results: ${{ env.GRADLE_RESULTS_GLOB }}
           coverage: ${{ inputs.coverage }}
@@ -170,12 +213,23 @@ jobs:
           android-sdk-packages: ${{ inputs.android-sdk-packages }}
           apt-packages: ${{ inputs.apt-packages }}
           env: ${{ inputs.env }}
+      - name: Build the image
+        if: inputs.image-context != ''
+        uses: $/actions/level-image
+        with:
+          context: ${{ inputs.image-context }}
+          file: ${{ inputs.image-file }}
+          tag: ${{ inputs.image-tag }}
+          target: ${{ inputs.image-target }}
+          build-args: ${{ inputs.image-build-args }}
+          working-directory: ${{ inputs.working-directory }}
       - name: Component tests
         uses: $/actions/test-level
         with:
           level: component
           id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
           working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
           command: ./gradlew ${{ inputs.component }} --continue
           results: ${{ env.GRADLE_RESULTS_GLOB }}
           coverage: ${{ inputs.coverage }}
@@ -201,12 +255,23 @@ jobs:
           android-sdk-packages: ${{ inputs.android-sdk-packages }}
           apt-packages: ${{ inputs.apt-packages }}
           env: ${{ inputs.env }}
+      - name: Build the image
+        if: inputs.image-context != ''
+        uses: $/actions/level-image
+        with:
+          context: ${{ inputs.image-context }}
+          file: ${{ inputs.image-file }}
+          tag: ${{ inputs.image-tag }}
+          target: ${{ inputs.image-target }}
+          build-args: ${{ inputs.image-build-args }}
+          working-directory: ${{ inputs.working-directory }}
       - name: Integration tests
         uses: $/actions/test-level
         with:
           level: integration
           id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
           working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
           command: ./gradlew ${{ inputs.integration }} --continue
           results: ${{ env.GRADLE_RESULTS_GLOB }}
           coverage: ${{ inputs.coverage }}

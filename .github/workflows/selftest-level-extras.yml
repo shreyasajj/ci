@@ -1,0 +1,160 @@
+name: Selftest level extras
+
+# The optional image and artifacts inputs of the level workflows (actions/level-image and
+# test-level's artifacts): an image built, cached and used by a level command; files kept from a
+# passing and from a failing level; and a call without them that builds nothing and keeps
+# nothing. It has no report job: one level here fails on purpose (its step continues on error).
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-level-extras-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # A cache scope of this run only, so the first build cannot find an earlier run's layers.
+  image-cold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      stamp: ${{ steps.stamp.outputs.stamp }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        uses: ./actions/level-image
+        with:
+          context: examples/image
+          tag: selftest-image
+          cache-scope: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Read the stamp
+        id: stamp
+        run: |
+          stamp="$(docker run --rm "$CI_IMAGE" cat /stamp)"
+          test "$(docker run --rm "$CI_IMAGE" cat /example.txt)" = "last stage"
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+
+  # Another runner, the same scope: the same stamp means the layer came from the cache.
+  image-warm:
+    needs: image-cold
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        uses: ./actions/level-image
+        with:
+          context: examples/image
+          tag: selftest-image
+          cache-scope: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Compare the stamp
+        env:
+          COLD: ${{ needs.image-cold.outputs.stamp }}
+        run: |
+          warm="$(docker run --rm "$CI_IMAGE" cat /stamp)"
+          echo "cold job: $COLD, this job: $warm"
+          test -n "$COLD" && test "$warm" = "$COLD"
+
+  # Through node.yml: image-file, image-target and image-build-args reach the build, the level
+  # command runs the image, and the file it writes is kept.
+  extras:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/node.yml
+    with:
+      name: extras
+      working-directory: examples/node
+      install: ""
+      lint: ""
+      dependency-review: false
+      image-context: ../image
+      image-file: ../image/Dockerfile
+      image-tag: selftest-extras
+      image-target: test
+      image-build-args: |
+        EXAMPLE_ARG=set
+      artifacts: |
+        kept/*.txt
+        !kept/dropped.txt
+      unit: >-
+        test "$CI_IMAGE" = selftest-extras
+        && test "$(docker run --rm "$CI_IMAGE" cat /example.txt)" = "test stage, EXAMPLE_ARG=set"
+        && mkdir -p kept && echo passed > kept/unit.txt && echo dropped > kept/dropped.txt
+
+  # Without the new inputs: no image, nothing kept.
+  plain:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/node.yml
+    with:
+      name: plain
+      working-directory: examples/node
+      install: ""
+      lint: ""
+      dependency-review: false
+      unit: test -z "${CI_IMAGE:-}" && mkdir -p kept && echo plain > kept/unit.txt
+
+  # A failing level still keeps its files.
+  failing-level:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A level that fails
+        id: level
+        continue-on-error: true
+        uses: ./actions/test-level
+        with:
+          level: unit
+          id: selftest-failing
+          artifacts: kept/*.txt
+          command: mkdir -p kept && echo failed > kept/unit.txt && exit 1
+      - name: Check that it failed
+        env:
+          OUTCOME: ${{ steps.level.outcome }}
+        run: test "$OUTCOME" = failure
+
+  verify-artifacts:
+    needs: [extras, plain, failing-level]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Download the kept files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-*
+          path: kept
+      - name: Check them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          find kept -type f | sort
+          test "$(cat kept/files-extras-unit/unit.txt)" = passed
+          test ! -e kept/files-extras-unit/dropped.txt
+          test "$(cat kept/files-selftest-failing/unit.txt)" = failed
+          names="$(gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '[.artifacts[].name | select(startswith("files-"))] | sort | join(" ")')"
+          echo "files-* artifacts: $names"
+          test "$names" = "files-extras-unit files-selftest-failing"

@@ -36,6 +36,13 @@ inputs:
       Newline list of test names that must appear in the results, as the report names them:
       absolute file paths are relative to working-directory.
     default: ""
+  artifacts:
+    description: >-
+      Newline list of paths or globs, relative to working-directory (a leading ! excludes), of
+      files to keep from the level, such as screenshots. They are uploaded as the artifact
+      files-<id> when the tests end, also when they fail. The report does not read it. Empty
+      means nothing is uploaded.
+    default: ""
 runs:
   using: composite
   steps:
@@ -148,3 +155,38 @@ runs:
         path: ${{ steps.run.outputs.coverage }}
         retention-days: 7
         if-no-files-found: ignore
+
+    # Kept files are uploaded whatever the tests' result, under a name the report never reads
+    # (it reads ci-tests-* and ci-coverage-* only).
+    - name: List the files to keep
+      id: files
+      if: always() && inputs.artifacts != '' && steps.run.outputs.id != ''
+      shell: bash
+      env:
+        INPUT_ARTIFACTS: ${{ inputs.artifacts }}
+        INPUT_CWD: ${{ inputs.working-directory }}
+      run: |
+        python3 - <<'PY'
+        import os
+
+        base = os.path.abspath(os.environ["INPUT_CWD"])
+        paths = []
+        for line in os.environ["INPUT_ARTIFACTS"].splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            negate = line.startswith("!")
+            pattern = line[1:] if negate else line
+            paths.append(("!" if negate else "") + os.path.join(base, pattern))
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write("paths<<CI_PATHS_END\n" + "\n".join(paths) + "\nCI_PATHS_END\n")
+        PY
+
+    - name: Upload the kept files
+      if: always() && steps.files.outcome == 'success'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: files-${{ steps.run.outputs.id }}
+        path: ${{ steps.files.outputs.paths }}
+        retention-days: 7
+        if-no-files-found: warn
