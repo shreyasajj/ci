@@ -1,69 +1,139 @@
-"""Plan the report's artifact downloads so every artifact lands in a folder named after it.
+"""Pick the report's artifacts of the run and download each into a folder named after it.
 
-actions/download-artifact extracts the artifacts into <path>/<name>/ only when more than one
-matches; a lone artifact is extracted straight into <path>. So the report lists the run's
-artifacts itself and downloads them by id: several into <path> (one folder each), a single one
-into <path>/<name>. The layout is then the same for one artifact and for many.
+--listing holds one `<id>\\t<name>\\t<created_at>\\t<expired>\\t<digest>` line per artifact of the
+run, from the REST API, which lists the artifacts of every attempt of the run. A re-run uploads a
+name again, and only the artifact of the latest attempt that made it counts: with "Re-run failed
+jobs" the re-run jobs' artifacts come from the new attempt and the others' from the earlier one.
+The API gives no attempt number, and artifact ids do not grow with time (a re-run's artifact often
+has a lower id than the one it replaces), so the newest `created_at` wins and the higher id only
+breaks a tie. When the winner has expired, the name is left out (an older attempt's artifact is
+not used instead), so the report says its results are missing.
 
---listing holds one `<id>\\t<name>` line per artifact of the run (from the REST API). Like
-download-artifact, only the newest artifact of each name counts (re-runs upload the name again).
+actions/download-artifact cannot download these: even by id it keeps only the highest id of each
+name, so it drops a re-run's artifact with a lower id. With --download each artifact is fetched
+through the REST API (`gh api`), checked against the digest of the listing and extracted into
+<dir>/<folder>/<name>/. A failed download is reported and its folder left missing.
+
 Artifacts of other kinds are skipped before their names are checked, so an unrelated artifact can
-never fail the report. The planned names go to `<kind>-names`, so the report can check that each
-one's folder is there after the download (download-artifact only warns about a missing id).
+never fail the report. The picked names go to `<kind>-names`, so the report can check that each
+one's folder is there after the download.
 """
 
 import argparse
+import hashlib
 import os
+import subprocess
 import sys
+import tempfile
+import zipfile
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import PurePosixPath
+from typing import NamedTuple
 
 KINDS = (("tests", "ci-tests-", "tests"), ("coverage", "ci-coverage-", "coverage-in"))
 PREFIXES = tuple(prefix for _, prefix, _ in KINDS)
 DELIMITER = "CI_ARTIFACT_NAMES"
+FORMAT = "`<id><tab><name><tab><created_at><tab><expired><tab><digest>`"
+# An artifact the API gives no creation time loses to every artifact of its name that has one.
+NO_TIME = datetime.min.replace(tzinfo=UTC)
 
 
-def parse_listing(text: str) -> list[tuple[int, str]]:
-    """The (id, name) pairs of the listing lines of the report's kinds; other lines are skipped."""
+class Artifact(NamedTuple):
+    id: int
+    name: str
+    created: datetime
+    expired: bool
+    digest: str = ""
+
+
+def _created(value: str, number: int) -> datetime:
+    if value in ("", "null"):
+        return NO_TIME
+    try:
+        created = datetime.fromisoformat(value)
+    except ValueError:
+        created = None
+    if created is None or created.tzinfo is None:
+        raise ValueError(f"artifact listing line {number}: {value!r} is not a time with a time zone")
+    return created
+
+
+def parse_listing(text: str) -> list[Artifact]:
+    """The artifacts of the listing lines of the report's kinds; other lines are skipped."""
     artifacts = []
     for number, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip(" \r")
         if not line:
             continue
-        artifact_id, tab, name = line.partition("\t")
+        fields = line.split("\t")
+        if len(fields) != 5 or not fields[0].isdigit() or fields[3] not in ("true", "false"):
+            raise ValueError(f"artifact listing line {number} is not {FORMAT}: {line!r}")
+        artifact_id, name, created, expired, digest = fields
         name = name.strip()
-        if not tab or not artifact_id.isdigit():
-            raise ValueError(f"artifact listing line {number} is not `<id><tab><name>`: {line!r}")
         if not name.startswith(PREFIXES):
             continue
-        if any(char in name for char in "/\\\t"):
+        if any(char in name for char in "/\\") or name in (".", ".."):
             raise ValueError(f"artifact listing line {number}: {name!r} cannot be a folder name")
-        artifacts.append((int(artifact_id), name))
+        digest = "" if digest == "null" else digest
+        artifacts.append(
+            Artifact(int(artifact_id), name, _created(created, number), expired == "true", digest)
+        )
     return artifacts
 
 
-def latest(artifacts: list[tuple[int, str]]) -> dict[str, int]:
-    """The newest (highest) id of each name."""
-    newest: dict[str, int] = {}
-    for artifact_id, name in artifacts:
-        newest[name] = max(artifact_id, newest.get(name, artifact_id))
+def latest(artifacts: list[Artifact]) -> dict[str, Artifact]:
+    """The artifact of each name from the latest attempt: the newest created_at, then the highest id."""
+    newest: dict[str, Artifact] = {}
+    for artifact in artifacts:
+        current = newest.get(artifact.name)
+        if current is None or (artifact.created, artifact.id) > (current.created, current.id):
+            newest[artifact.name] = artifact
     return newest
 
 
-def plan(artifacts: list[tuple[int, str]], prefix: str, directory: str) -> tuple[str, str, list[str]]:
-    """The comma separated ids to download, the download path and the names, for names with prefix."""
-    matched = sorted(
-        (artifact_id, name) for name, artifact_id in latest(artifacts).items() if name.startswith(prefix)
+def plan(artifacts: list[Artifact], prefix: str) -> list[Artifact]:
+    """The artifacts to download for names with prefix, by id."""
+    picked = latest(artifacts).values()
+    return sorted(
+        (artifact for artifact in picked if artifact.name.startswith(prefix) and not artifact.expired),
+        key=lambda artifact: artifact.id,
     )
-    ids = ",".join(str(artifact_id) for artifact_id, _ in matched)
-    names = [name for _, name in matched]
-    if len(matched) == 1:
-        return ids, os.path.join(directory, names[0]), names
-    return ids, directory, names
 
 
-def main(argv: list[str] | None = None) -> int:
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def download(repository: str, artifact: Artifact, directory: str, run: Runner = subprocess.run) -> str:
+    """Download and extract the artifact into directory/<name>/; the error, or "" on success."""
+    what = f"artifact {artifact.name!r} (id {artifact.id})"
+    with tempfile.TemporaryDirectory() as temp:
+        archive = os.path.join(temp, "artifact.zip")
+        with open(archive, "wb") as handle:
+            url = f"repos/{repository}/actions/artifacts/{artifact.id}/zip"
+            if run(["gh", "api", url], stdout=handle, check=False).returncode != 0:
+                return f"could not download {what}"
+        with open(archive, "rb") as handle:
+            digest = "sha256:" + hashlib.file_digest(handle, "sha256").hexdigest()
+        if artifact.digest and digest != artifact.digest:
+            return f"{what} has digest {digest}, the run lists {artifact.digest}"
+        try:
+            with zipfile.ZipFile(archive) as archived:
+                for member in archived.namelist():
+                    parts = PurePosixPath(member.replace("\\", "/")).parts
+                    if member.startswith(("/", "\\")) or ".." in parts or ":" in member:
+                        return f"{what} holds {member!r}, a path outside its folder"
+                archived.extractall(os.path.join(directory, artifact.name))
+        except zipfile.BadZipFile:
+            return f"{what} is not a zip archive"
+    return ""
+
+
+def main(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--listing", required=True, help="file of `<id>\\t<name>` lines")
+    parser.add_argument("--listing", required=True, help="file of " + FORMAT.replace("`", "") + " lines")
     parser.add_argument("--dir", required=True, help="the report directory, e.g. .ci-report")
+    parser.add_argument("--download", metavar="OWNER/REPO", help="download the picked artifacts of this run")
     parser.add_argument("--output", default=os.environ.get("GITHUB_OUTPUT"), help="default: $GITHUB_OUTPUT")
     args = parser.parse_args(argv)
     try:
@@ -72,11 +142,21 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as err:
         print(f"::error::{err}", file=sys.stderr)
         return 1
+    for name, artifact in sorted(latest(artifacts).items()):
+        if artifact.expired:
+            print(
+                f"::warning::The latest {name} artifact (id {artifact.id}) has expired; it is not used.",
+                file=sys.stderr,
+            )
     lines = []
     for key, prefix, folder in KINDS:
-        ids, path, names = plan(artifacts, prefix, os.path.join(args.dir, folder))
-        lines += [f"{key}-ids={ids}\n", f"{key}-path={path}\n", f"{key}-names<<{DELIMITER}\n"]
-        lines += [f"{name}\n" for name in names] + [f"{DELIMITER}\n"]
+        picked = plan(artifacts, prefix)
+        lines += [f"{key}-names<<{DELIMITER}\n"] + [f"{a.name}\n" for a in picked] + [f"{DELIMITER}\n"]
+        for artifact in picked:
+            print(f"{artifact.name}: id {artifact.id}, created {artifact.created.isoformat()}")
+            error = args.download and download(args.download, artifact, os.path.join(args.dir, folder), run)
+            if error:
+                print(f"::error::{error}", file=sys.stderr)
     if args.output:
         with open(args.output, "a", encoding="utf-8") as handle:
             handle.writelines(lines)
