@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from artifact_plan import NO_TIME, Artifact, download, latest, main, parse_listing, plan
+from artifact_plan import NO_TIME, RETRY_DELAYS, Artifact, download, latest, main, parse_listing, plan
 
 T = "2026-12-07T01:04:00Z"
 
@@ -182,14 +182,19 @@ def sha256(data: bytes) -> str:
 class FakeGh:
     """Stands in for `gh api repos/<repo>/actions/artifacts/<id>/zip`."""
 
-    def __init__(self, archives: dict[int, bytes]):
+    def __init__(self, archives: dict[int, bytes], failures: dict[int, int] | None = None):
         self.archives = archives
+        self.failures = dict(failures or {})
         self.calls: list[list[str]] = []
 
     def __call__(self, command, stdout, check):
         assert check is False
         self.calls.append(command)
         artifact_id = int(command[2].split("/")[-2])
+        if self.failures.get(artifact_id):
+            self.failures[artifact_id] -= 1
+            stdout.write(b'{"message":"Server Error"}')
+            return subprocess.CompletedProcess(command, 1)
         if artifact_id not in self.archives:
             return subprocess.CompletedProcess(command, 1)
         stdout.write(self.archives[artifact_id])
@@ -212,6 +217,31 @@ def test_download_without_a_digest_skips_the_check(tmp_path):
     assert (tmp_path / "ci-tests-unit-u" / "a.xml").read_text() == "x"
 
 
+def test_download_retries_a_failed_request(tmp_path, capsys):
+    data = zipped({"a.xml": "x"})
+    gh = FakeGh({7: data}, failures={7: 2})
+    slept: list[float] = []
+    artifact = Artifact(7, "ci-tests-unit-u", at(T), False, sha256(data))
+    assert download("o/r", artifact, str(tmp_path), gh, slept.append) == ""
+    assert len(gh.calls) == 3 and slept == [2, 5]
+    assert (tmp_path / "ci-tests-unit-u" / "a.xml").read_text() == "x"
+    assert capsys.readouterr().err == (
+        "::warning::gh api repos/o/r/actions/artifacts/7/zip failed; trying again in 2s\n"
+        "::warning::gh api repos/o/r/actions/artifacts/7/zip failed; trying again in 5s\n"
+    )
+
+
+def test_download_gives_up_after_the_last_retry(tmp_path):
+    gh = FakeGh({7: zipped({"a.xml": "x"})}, failures={7: len(RETRY_DELAYS) + 1})
+    slept: list[float] = []
+    artifact = Artifact(7, "ci-tests-unit-u", at(T), False)
+    assert download("o/r", artifact, str(tmp_path), gh, slept.append) == (
+        "could not download artifact 'ci-tests-unit-u' (id 7)"
+    )
+    assert len(gh.calls) == len(RETRY_DELAYS) + 1 and slept == list(RETRY_DELAYS)
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_download_failures_leave_no_folder(tmp_path):
     good = zipped({"a.xml": "x"})
     gh = FakeGh({1: good, 2: b"not a zip", 3: zipped({"../escape.xml": "x"}), 4: zipped({"/abs.xml": "x"})})
@@ -222,6 +252,7 @@ def test_download_failures_leave_no_folder(tmp_path):
             Artifact(artifact_id, f"ci-tests-unit-{artifact_id}", at(T), False, digest),
             str(tmp_path),
             gh,
+            lambda _: None,
         )
 
     assert fetch(9) == "could not download artifact 'ci-tests-unit-9' (id 9)"
@@ -278,14 +309,15 @@ def test_main_downloads_the_latest_attempt_and_reports_failures(tmp_path, capsys
         "--output",
         str(tmp_path / "o"),
     ]
-    assert main(args, gh) == 0
-    assert [call[2] for call in gh.calls] == [
-        "repos/o/r/actions/artifacts/10/zip",
-        "repos/o/r/actions/artifacts/11/zip",
-    ]
+    assert main(args, gh, lambda _: None) == 0
+    assert [call[2] for call in gh.calls] == ["repos/o/r/actions/artifacts/10/zip"] + [
+        "repos/o/r/actions/artifacts/11/zip"
+    ] * (len(RETRY_DELAYS) + 1)
     assert (tmp_path / "r" / "tests" / "ci-tests-unit-u" / "1-junit.xml").is_file()
     assert not (tmp_path / "r" / "coverage-in").exists()
-    assert capsys.readouterr().err == "::error::could not download artifact 'ci-coverage-unit-u' (id 11)\n"
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "::error::could not download artifact 'ci-coverage-unit-u' (id 11)"
+    )
     assert "ci-coverage-unit-u\n" in (tmp_path / "o").read_text(encoding="utf-8")
 
 

@@ -27,10 +27,19 @@ runs:
         REPOSITORY: ${{ github.repository }}
         RUN_ID: ${{ github.run_id }}
         WORKSPACE: ${{ github.workspace }}
+      # The API sometimes answers a 5xx, so the listing is tried again after 2, 5 and 10 seconds.
       run: |
-        gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
-          --jq '.artifacts[] | "\(.id)\t\(.name)\t\(.created_at)\t\(.expired)\t\(.digest)"' \
-          > "$RUNNER_TEMP/ci-artifacts.tsv"
+        for delay in 2 5 10 0; do
+          gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | "\(.id)\t\(.name)\t\(.created_at)\t\(.expired)\t\(.digest)"' \
+            > "$RUNNER_TEMP/ci-artifacts.tsv" && break
+          if [ "$delay" = 0 ]; then
+            echo "::error::could not list the artifacts of run $RUN_ID"
+            exit 1
+          fi
+          echo "::warning::listing the artifacts of run $RUN_ID failed; trying again in ${delay}s"
+          sleep "$delay"
+        done
         python3 "$GITHUB_ACTION_PATH/../../scripts/artifact_plan.py" \
           --listing "$RUNNER_TEMP/ci-artifacts.tsv" --dir "$WORKSPACE/.ci-report" --download "$REPOSITORY"
 
