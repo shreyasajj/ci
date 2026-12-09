@@ -12,7 +12,9 @@ not used instead), so the report says its results are missing.
 actions/download-artifact cannot download these: even by id it keeps only the highest id of each
 name, so it drops a re-run's artifact with a lower id. With --download each artifact is fetched
 through the REST API (`gh api`), checked against the digest of the listing and extracted into
-<dir>/<folder>/<name>/. A failed download is reported and its folder left missing.
+<dir>/<folder>/<name>/. The API sometimes answers a 5xx for an artifact that is there, so a failed
+`gh api` is tried again after RETRY_DELAYS; a download that still fails is reported and its folder
+left missing.
 
 Artifacts of other kinds are skipped before their names are checked, so an unrelated artifact can
 never fail the report. The picked names go to `<kind>-names`, so the report can check that each
@@ -25,6 +27,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -37,6 +40,8 @@ DELIMITER = "CI_ARTIFACT_NAMES"
 FORMAT = "`<id><tab><name><tab><created_at><tab><expired><tab><digest>`"
 # An artifact the API gives no creation time loses to every artifact of its name that has one.
 NO_TIME = datetime.min.replace(tzinfo=UTC)
+# Seconds to wait before each further try of a failed `gh api` download.
+RETRY_DELAYS = (2, 5, 10)
 
 
 class Artifact(NamedTuple):
@@ -102,17 +107,35 @@ def plan(artifacts: list[Artifact], prefix: str) -> list[Artifact]:
 
 
 Runner = Callable[..., subprocess.CompletedProcess]
+Sleeper = Callable[[float], None]
 
 
-def download(repository: str, artifact: Artifact, directory: str, run: Runner = subprocess.run) -> str:
+def _fetch(command: list[str], archive: str, run: Runner, sleep: Sleeper) -> bool:
+    """Run `gh api` into archive, trying again after each of RETRY_DELAYS; whether it succeeded."""
+    for delay in (*RETRY_DELAYS, None):
+        with open(archive, "wb") as handle:
+            if run(command, stdout=handle, check=False).returncode == 0:
+                return True
+        if delay is not None:
+            print(f"::warning::{' '.join(command)} failed; trying again in {delay}s", file=sys.stderr)
+            sleep(delay)
+    return False
+
+
+def download(
+    repository: str,
+    artifact: Artifact,
+    directory: str,
+    run: Runner = subprocess.run,
+    sleep: Sleeper = time.sleep,
+) -> str:
     """Download and extract the artifact into directory/<name>/; the error, or "" on success."""
     what = f"artifact {artifact.name!r} (id {artifact.id})"
     with tempfile.TemporaryDirectory() as temp:
         archive = os.path.join(temp, "artifact.zip")
-        with open(archive, "wb") as handle:
-            url = f"repos/{repository}/actions/artifacts/{artifact.id}/zip"
-            if run(["gh", "api", url], stdout=handle, check=False).returncode != 0:
-                return f"could not download {what}"
+        url = f"repos/{repository}/actions/artifacts/{artifact.id}/zip"
+        if not _fetch(["gh", "api", url], archive, run, sleep):
+            return f"could not download {what}"
         with open(archive, "rb") as handle:
             digest = "sha256:" + hashlib.file_digest(handle, "sha256").hexdigest()
         if artifact.digest and digest != artifact.digest:
@@ -129,7 +152,7 @@ def download(repository: str, artifact: Artifact, directory: str, run: Runner = 
     return ""
 
 
-def main(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
+def main(argv: list[str] | None = None, run: Runner = subprocess.run, sleep: Sleeper = time.sleep) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--listing", required=True, help="file of " + FORMAT.replace("`", "") + " lines")
     parser.add_argument("--dir", required=True, help="the report directory, e.g. .ci-report")
@@ -154,7 +177,9 @@ def main(argv: list[str] | None = None, run: Runner = subprocess.run) -> int:
         lines += [f"{key}-names<<{DELIMITER}\n"] + [f"{a.name}\n" for a in picked] + [f"{DELIMITER}\n"]
         for artifact in picked:
             print(f"{artifact.name}: id {artifact.id}, created {artifact.created.isoformat()}")
-            error = args.download and download(args.download, artifact, os.path.join(args.dir, folder), run)
+            error = args.download and download(
+                args.download, artifact, os.path.join(args.dir, folder), run, sleep
+            )
             if error:
                 print(f"::error::{error}", file=sys.stderr)
     if args.output:
