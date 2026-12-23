@@ -173,12 +173,22 @@ def test_ruleset_template_shape():
     assert data["conditions"] == {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
     assert data["bypass_actors"] == [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
     rules = {r["type"]: r.get("parameters") for r in data["rules"]}
-    assert set(rules) == {"deletion", "non_fast_forward", "pull_request", "required_status_checks"}
+    assert set(rules) == {
+        "deletion",
+        "non_fast_forward",
+        "pull_request",
+        "required_status_checks",
+        "code_scanning",
+    }
     assert rules["pull_request"]["required_approving_review_count"] == 0
     checks = rules["required_status_checks"]
     assert checks["strict_required_status_checks_policy"] is True
     # 15368 is the GitHub Actions app: only a check run from Actions satisfies the rule.
     assert checks["required_status_checks"] == [{"context": "report / CI passed", "integration_id": 15368}]
+    # "all" covers every level: security alerts from low to critical, other alerts from note to error.
+    assert rules["code_scanning"]["code_scanning_tools"] == [
+        {"tool": "CodeQL", "security_alerts_threshold": "all", "alerts_threshold": "all"}
+    ]
 
 
 def test_private_plan_skips_paid_features(env, github):

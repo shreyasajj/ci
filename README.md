@@ -10,6 +10,7 @@ Every repository that uses it gets:
 - the same run summary: a lint table, a test table per test level (unit, component, integration)
   and a coverage table per level and combined, readable on pull requests from forks;
 - one required status check, `report / CI passed`;
+- no merge while CodeQL reports an alert of any severity on the pull request;
 - a release `vX.Y.Z` for every push to the default branch that passes CI;
 - Dependabot updates that merge themselves once CI passes, CodeQL, secret scanning and CodeQL fix
   pull requests.
@@ -535,7 +536,12 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
 - **Ruleset** (`templates/ruleset.json`, named `default branch`): on the default branch, a pull
   request is required (no approvals), `report / CI passed` must pass and be up to date, deletion and
   force pushes are blocked; repository admins may bypass, for emergencies only. Without the required
-  check, `--auto` would merge at once.
+  check, `--auto` would merge at once. A code scanning rule also blocks the merge while CodeQL
+  reports an alert on the pull request, at every level: security alerts from low to critical and
+  other alerts from note to error. Fix the alert, or dismiss it with a reason on the pull request.
+  The rule also blocks while the CodeQL analysis is still running or when CodeQL is not set up in
+  the repository, so every public repository needs default setup or `codeql.yml`. It judges the
+  alerts of the pull request; alerts already open on the default branch do not block.
 - **CodeQL:** GitHub's default setup (no workflow file) for Python, JavaScript/TypeScript and GitHub
   Actions. Kotlin/Android needs the advanced setup (`templates/callers/codeql.yml` ->
   `codeql.yml`), with default setup turned off (`setup_repo.py --codeql advanced`): enabling
@@ -614,7 +620,8 @@ active ruleset on the default branch, with its required checks and the exact
 
 1. Run `setup_repo.py OWNER/REPO` without `--apply` and read its warnings. An older ruleset that
    requires another check (such as `CI passed`) will block every merge once the new CI reports
-   `report / CI passed`.
+   `report / CI passed`. The ruleset also needs CodeQL results on every pull request, so
+   check that default setup or `codeql.yml` is working before applying it.
 2. Apply it, then open the pull request with the new workflows (and remove the workflows they
    replace: old release scripts, re-dispatch workarounds, older auto-merge designs).
 3. Once the new CI is green on that pull request, delete the old ruleset with the command from the
@@ -644,8 +651,8 @@ A nested `$/` action resolves to the same commit as the tag, so a run never mixe
 The trade-offs: a breaking release reaches every repository at once, so a breaking change to any
 input, output or artifact name is released as a new major version, and a repository that uses
 `@v1` instead of `@latest` stops at that major version. `main` of shreyasajj/ci is the only gate
-before every repository runs a change, so keep its ruleset (pull request and
-`report / CI passed`) in place.
+before every repository runs a change, so keep its ruleset (pull request,
+`report / CI passed` and the CodeQL rule) in place.
 
 ## Pinning a commit
 
