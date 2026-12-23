@@ -16,6 +16,7 @@ DEFAULT_SETUP = [
     "-f",
     "state=configured",
 ]
+NOT_CONFIGURED = [*DEFAULT_SETUP[:-1], "state=not-configured"]
 PROTECT_MAIN = {
     "id": 27006621,
     "name": "Protect main",
@@ -114,7 +115,7 @@ def test_public_plan_has_all_steps(env, github):
     assert "security_and_analysis[secret_scanning_push_protection][status]=enabled" in repo_patch
     assert ruleset == ["gh", "api", "-X", "POST", f"repos/{REPO}/rulesets", "--input", str(sr.RULESET)]
     assert len(secrets) == 4 and secrets == secret_cmds(cmds)
-    assert default_setup == DEFAULT_SETUP
+    assert default_setup == NOT_CONFIGURED
 
 
 def test_existing_ruleset_is_updated(env, github):
@@ -297,7 +298,7 @@ def test_apply_orders_ruleset_and_secrets_before_default_setup(env, runner, gith
     assert sr.main([REPO, "--apply"]) == 0
     cmds = [cmd for cmd, stdin in runner]
     assert cmds[1][4] == f"repos/{REPO}/rulesets"
-    assert cmds[-1] == DEFAULT_SETUP and len(cmds) == 7
+    assert cmds[-1] == NOT_CONFIGURED and len(cmds) == 7
 
 
 def test_failed_default_setup_only_warns(env, github, monkeypatch, capsys):
@@ -310,14 +311,11 @@ def test_failed_default_setup_only_warns(env, github, monkeypatch, capsys):
 
     monkeypatch.setattr(sr, "_run", run)
     use_env(monkeypatch, env)
-    assert sr.main([REPO, "--apply"]) == 0
+    assert sr.main([REPO, "--codeql", "default", "--apply"]) == 0
     assert calls[-1] == DEFAULT_SETUP
     assert (
         "warning: CodeQL default setup was not enabled: advanced setup is enabled" in capsys.readouterr().err
     )
-
-
-NOT_CONFIGURED = [*DEFAULT_SETUP[:-1], "state=not-configured"]
 
 
 def test_advanced_codeql_turns_default_setup_off(env, github):
@@ -333,15 +331,17 @@ def test_private_plan_ignores_codeql_mode(env, github):
 
 def test_codeql_flag_reaches_the_plan(env, runner, github, monkeypatch, capsys):
     use_env(monkeypatch, env)
-    assert sr.main([REPO, "--codeql", "advanced", "--apply"]) == 0
+    assert sr.main([REPO, "--codeql", "default", "--apply"]) == 0
     cmds = [cmd for cmd, stdin in runner]
-    assert cmds[-1] == NOT_CONFIGURED
+    assert cmds[-1] == DEFAULT_SETUP
 
 
-def test_codeql_flag_defaults_to_default_setup(env, runner, github, monkeypatch):
+def test_codeql_flag_defaults_to_advanced(env, runner, github, monkeypatch):
     use_env(monkeypatch, env)
     assert sr.main([REPO, "--apply"]) == 0
-    assert [cmd for cmd, stdin in runner][-1] == DEFAULT_SETUP
+    cmds = [cmd for cmd, stdin in runner]
+    assert cmds[-1] == NOT_CONFIGURED
+    assert DEFAULT_SETUP not in cmds
 
 
 def test_codeql_flag_rejects_other_values(capsys):
@@ -388,7 +388,7 @@ def test_unreadable_key_file_at_apply_is_a_clean_error(env, key_file, runner, gi
     assert sr.main([REPO, "--apply"]) == 2
     err = capsys.readouterr().err
     assert err.startswith("error: gh secret set CI_APP_PRIVATE_KEY") and "app.pem" in err
-    assert DEFAULT_SETUP not in [cmd for cmd, stdin in runner]
+    assert NOT_CONFIGURED not in [cmd for cmd, stdin in runner]
 
 
 def test_missing_gh_is_a_clean_error(env, runner, monkeypatch, capsys):

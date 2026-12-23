@@ -1,10 +1,18 @@
-# .github/workflows/codeql.yml: CodeQL advanced setup, for repositories whose languages GitHub's
-# default setup can't build, such as Kotlin/Android. Default setup must stay off: turning it on
-# disables this workflow and blocks its uploads. scripts/setup_repo.py OWNER/REPO --codeql advanced
-# turns it off (use that flag on every run of the script for this repository).
+# .github/workflows/codeql.yml: CodeQL through the shared workflow, for every public repository, so
+# that every pull request is analysed, Dependabot's included (GitHub's default setup skips those,
+# and the default branch ruleset blocks a merge that has no CodeQL results). Default setup must stay
+# off: turning it on disables this workflow and blocks its uploads. scripts/setup_repo.py OWNER/REPO
+# turns it off; never run it with --codeql default for this repository.
 #
-# Before use: replace main with the default branch. CodeQL 2.27.6 analyses Kotlin below 2.4.30
-# only.
+# Before use: replace main with the default branch and set the inputs:
+# - languages: the ones the repository contains, out of python, javascript-typescript, ruby, rust,
+#   c-cpp, csharp, go, java-kotlin and swift, plus actions for the workflows themselves.
+# - queries: "" is CodeQL's default query suite, the one default setup runs. Without the line the
+#   workflow runs security-extended, which has more queries and reports more alerts.
+# - compiled languages (c-cpp, csharp, go, java-kotlin, swift) are built with CodeQL's autobuild
+#   unless build-command gives the build, or build-mode: none analyses them without one (enough for
+#   most C++; it skips Kotlin sources and is refused for go and swift).
+#   CodeQL 2.27.6 analyses Kotlin below 2.4.30 only.
 name: CodeQL
 
 on:
@@ -29,6 +37,12 @@ jobs:
       actions: read
     uses: shreyasajj/ci/.github/workflows/codeql.yml@latest
     with:
-      languages: '["java-kotlin", "actions"]'
-      build-command: ./gradlew assembleDebug
-      android-sdk-packages: platform-tools platforms;android-36 build-tools;36.0.0
+      languages: '["python", "actions"]'
+      queries: ""
+      # C++, without a build:
+      # languages: '["c-cpp", "actions"]'
+      # build-mode: none
+      # Kotlin/Android:
+      # languages: '["java-kotlin", "actions"]'
+      # build-command: ./gradlew assembleDebug
+      # android-sdk-packages: platform-tools platforms;android-36 build-tools;36.0.0

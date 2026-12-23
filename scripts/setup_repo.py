@@ -128,14 +128,14 @@ def plan(
     private: bool,
     env: Mapping[str, str],
     default_branch: str | None = None,
-    codeql: str = "default",
+    codeql: str = "advanced",
 ) -> list[list[str]]:
     """Return the commands that set `repo` up, CodeQL default setup last.
 
-    `codeql` "default" turns CodeQL default setup on; "advanced" turns it off, for a repository
-    that runs its own CodeQL workflow (default setup would disable that workflow and block its
-    uploads). Private repositories skip secret scanning, CodeQL default setup and the ruleset,
-    which need GitHub Pro or Advanced Security there.
+    `codeql` "advanced" turns CodeQL default setup off, for a repository that runs the CodeQL
+    workflow (default setup would disable that workflow and block its uploads); "default" turns it
+    on, for a repository without that workflow. Private repositories skip secret scanning, CodeQL
+    default setup and the ruleset, which need GitHub Pro or Advanced Security there.
     """
     settings = ["gh", "api", "-X", "PATCH", f"repos/{repo}"]
     settings += ["-F", "allow_auto_merge=true", "-F", "delete_branch_on_merge=true"]
@@ -183,8 +183,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--codeql",
         choices=sorted(CODEQL_STATES),
-        default="default",
-        help="default: turn CodeQL default setup on; advanced: turn it off for a CodeQL workflow",
+        default="advanced",
+        help="advanced (the default): turn CodeQL default setup off, for a repository with the CodeQL"
+        " workflow; default: turn it on, for a repository without one",
     )
     args = parser.parse_args(argv)
     env = dict(os.environ)

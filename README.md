@@ -10,10 +10,11 @@ Every repository that uses it gets:
 - the same run summary: a lint table, a test table per test level (unit, component, integration)
   and a coverage table per level and combined, readable on pull requests from forks;
 - one required status check, `report / CI passed`;
-- no merge while CodeQL reports an alert of any severity on the pull request;
+- CodeQL on every pull request, Dependabot's included, and no merge while it reports an alert of
+  any severity;
 - a release `vX.Y.Z` for every push to the default branch that passes CI;
-- Dependabot updates that merge themselves once CI passes, CodeQL, secret scanning and CodeQL fix
-  pull requests.
+- Dependabot updates that merge themselves once CI passes, secret scanning and CodeQL fix pull
+  requests.
 
 Python (pytest), Node (Vitest, Jest, `node --test`) and Gradle/Android projects have a ready-made
 workflow, and so do projects that build in a container image, such as C++/Qt with CMake, CTest and
@@ -52,7 +53,7 @@ gcovr. Anything else can write its own jobs and still take part in the same repo
    | `templates/callers/gradle-android.yml` | `ci.yml` | Android apps built with Gradle |
    | `templates/callers/automerge.yml` | `automerge.yml` | every repository |
    | `templates/callers/codeql-fix-prs.yml` | `codeql-fix-prs.yml` | public repositories |
-   | `templates/callers/codeql.yml` | `codeql.yml` | Kotlin/Android and other languages CodeQL's default setup can't build |
+   | `templates/callers/codeql.yml` | `codeql.yml` | every public repository |
    | `templates/callers/secret-scan.yml` | `secret-scan.yml` | private repositories |
 
    And `templates/dependabot/{python,node,gradle}.yml` as `.github/dependabot.yml`.
@@ -539,15 +540,17 @@ same repository. Do follow-up work (pushing an image, deploying) in the `build` 
   check, `--auto` would merge at once. A code scanning rule also blocks the merge while CodeQL
   reports an alert on the pull request, at every level: security alerts from low to critical and
   other alerts from note to error. Fix the alert, or dismiss it with a reason on the pull request.
-  The rule also blocks while the CodeQL analysis is still running or when CodeQL is not set up in
-  the repository, so every public repository needs default setup or `codeql.yml`. It judges the
-  alerts of the pull request; alerts already open on the default branch do not block.
-- **CodeQL:** GitHub's default setup (no workflow file) for Python, JavaScript/TypeScript and GitHub
-  Actions. Kotlin/Android needs the advanced setup (`templates/callers/codeql.yml` ->
-  `codeql.yml`), with default setup turned off (`setup_repo.py --codeql advanced`): enabling
-  default setup disables an existing CodeQL workflow and blocks its uploads. CodeQL 2.27.6
-  analyses Kotlin **below 2.4.30** only; a repository on a newer Kotlin fails the java-kotlin
-  analysis until CodeQL catches up.
+  The rule also blocks while the CodeQL analysis is still running or when a pull request has no
+  CodeQL results, so every public repository needs `codeql.yml`. It judges the alerts of the pull
+  request; alerts already open on the default branch do not block.
+- **CodeQL** (`templates/callers/codeql.yml` -> `codeql.yml`): every public repository runs it
+  through the shared workflow, not through GitHub's default setup. Default setup does not analyse
+  pull requests opened by Dependabot (their `CodeQL` check is neutral, "configurations not found"),
+  so the ruleset would block every one of them; it also can't build every Kotlin/Android project.
+  Default setup must stay off, which `setup_repo.py` sees to: enabling it disables the workflow and
+  blocks its uploads. With `queries: ""` the workflow runs the same query suite as default setup.
+  CodeQL 2.27.6 analyses Kotlin **below 2.4.30** only; a repository on a newer Kotlin fails the
+  java-kotlin analysis until CodeQL catches up.
 - **CodeQL fix pull requests** (`codeql-fix-prs.yml`, daily and on demand): for each open alert it
   asks GitHub's Autofix API for a fix and opens a pull request from `security/codeql-<n>-<sha>`, or an
   issue (`Security: review CodeQL alert #<n>`) when no fix is possible. It never checks out or runs
@@ -589,7 +592,7 @@ owner's account solves this for every repository. Create it once:
 ## scripts/setup_repo.py
 
 ```
-python3 scripts/setup_repo.py OWNER/REPO [--apply] [--private] [--codeql default|advanced]
+python3 scripts/setup_repo.py OWNER/REPO [--apply] [--private] [--codeql advanced|default]
 ```
 
 Run it from a clone of this repository with `gh` logged in as the repository's owner. Without
@@ -603,13 +606,13 @@ repository's visibility and default branch, and its rulesets. With `--apply` it 
 3. `CI_APP_ID` and `CI_APP_PRIVATE_KEY` as Actions and Dependabot secrets, values from the
    environment variables `CI_APP_ID` and `CI_APP_PRIVATE_KEY_FILE` (the path of the key file),
    passed on stdin and never printed; an unset variable skips its secret with a warning;
-4. (public) CodeQL default setup: turned on with `--codeql default` (the default), turned off
-   with `--codeql advanced` for repositories that run the CodeQL workflow (`codeql.yml`). GitHub's
-   docs say that turning default setup on disables an existing CodeQL workflow and blocks its
-   uploads, so a repository with `codeql.yml` must use `advanced`, also on every later run of the
-   script. If GitHub refuses the change (403: archived or no Advanced Security; 409: another
-   default setup change is being validated; 422: the repository is not in the required state, for
-   example no language default setup supports), it warns and carries on.
+4. (public) CodeQL default setup: turned off (`--codeql advanced`, the default), because every
+   repository runs the CodeQL workflow (`codeql.yml`). `--codeql default` turns it on, only for a
+   repository that has no `codeql.yml`: GitHub's docs say that turning default setup on disables an
+   existing CodeQL workflow and blocks its uploads. If GitHub refuses the change (403: archived or
+   no Advanced Security; 409: another default setup change is being validated; 422: the repository
+   is not in the required state, for example no language default setup supports), it warns and
+   carries on.
 
 It stops at the first other failure. Visibility comes from the repository; `--private` only
 confirms it and exits with an error on a public repository. It prints a warning for every other
@@ -620,24 +623,38 @@ active ruleset on the default branch, with its required checks and the exact
 
 1. Run `setup_repo.py OWNER/REPO` without `--apply` and read its warnings. An older ruleset that
    requires another check (such as `CI passed`) will block every merge once the new CI reports
-   `report / CI passed`. The ruleset also needs CodeQL results on every pull request, so
-   check that default setup or `codeql.yml` is working before applying it.
+   `report / CI passed`. The ruleset also needs CodeQL results on every pull request, and the
+   script turns CodeQL default setup off, so once it is applied nothing merges until the pull
+   request with `codeql.yml` is in.
 2. Apply it, then open the pull request with the new workflows (and remove the workflows they
    replace: old release scripts, re-dispatch workarounds, older auto-merge designs).
 3. Once the new CI is green on that pull request, delete the old ruleset with the command from the
    warning, then merge.
-4. Kotlin/Android repositories (and any other that uses `codeql.yml`) run the script with
-   `--codeql advanced`, every time it is run for them.
-5. Check the first release on the default branch: the version continues from `initial-version`,
+4. Check the first release on the default branch: the version continues from `initial-version`,
    and for Android the `versionCode` must be above the highest one already published.
+
+A repository that already uses the shared CI but is still on CodeQL default setup moves in this
+order:
+
+1. Add `templates/callers/codeql.yml` as `.github/workflows/codeql.yml` on a branch, with the
+   languages default setup analysed (`gh api repos/OWNER/REPO/code-scanning/default-setup` lists
+   them) and `queries: ""`.
+2. Turn default setup off before pushing the branch, since it blocks the workflow's uploads: run
+   `setup_repo.py OWNER/REPO --apply`, or only
+   `gh api -X PATCH repos/OWNER/REPO/code-scanning/default-setup -f state=not-configured`.
+3. Open the pull request and merge it once its `CodeQL` check passes. Other open pull requests need
+   the new workflow too: update their branches from the default branch.
+
+The analyses default setup left on the default branch can stay: in practice they did not disturb
+later pull requests.
 
 ## Private repositories
 
 On a personal account without GitHub Pro, a private repository can't use CodeQL code scanning,
 Autofix, GitHub secret scanning, dependency review or rulesets with required checks.
-`setup_repo.py` skips those (it sets the merge settings and the App secrets only). Use
-`secret-scan.yml` instead of secret scanning, and set `dependency-review: false` in the language
-workflow. Without a required check, `gh pr merge --auto` can't wait for CI, so Dependabot
+`setup_repo.py` skips those (it sets the merge settings and the App secrets only), and the
+`codeql.yml` and `codeql-fix-prs.yml` callers are left out. Use `secret-scan.yml` instead of secret
+scanning, and set `dependency-review: false` in the language workflow. Without a required check, `gh pr merge --auto` can't wait for CI, so Dependabot
 auto-merge needs its own design per repository; it is settled when the first private repository
 migrates.
 
@@ -832,17 +849,18 @@ Call it from `on: pull_request` (never `pull_request_target`). Caller permission
 
 ### codeql.yml
 
-CodeQL advanced setup, one job per language. Caller permissions: `contents: read`,
-`security-events: write`, `actions: read`.
+CodeQL for every public repository, one job per language. Default setup must be off (see
+[Security](#security)). Caller permissions: `contents: read`, `security-events: write`,
+`actions: read`.
 
 | Input | Default | Description |
 | --- | --- | --- |
-| `languages` | required | JSON list, such as `["java-kotlin", "actions"]`. |
+| `languages` | required | JSON list, such as `["python", "actions"]`. |
 | `build-mode` | `""` | For compiled languages (c-cpp, csharp, go, java-kotlin, swift): `none`, `autobuild` or `manual`. Empty: `manual` when `build-command` is set, else `autobuild`. Interpreted languages always use `none`. `none` skips Kotlin sources (warning) and is refused for go and swift. |
 | `build-command` | `""` | Shell command that builds the compiled languages in `manual` mode. |
 | `java-version` | `21` | Java version for java-kotlin builds. |
 | `android-sdk-packages` | `""` | Android SDK packages for java-kotlin builds. |
-| `queries` | `security-extended` | CodeQL query suite. |
+| `queries` | `security-extended` | CodeQL query suite. An explicit `""` selects CodeQL's default suite, the one default setup runs; leaving the input out runs `security-extended`, which has more queries. |
 
 ### codeql-fix-prs.yml
 
@@ -1000,4 +1018,5 @@ keeps files from a level that fails on purpose, and checks exactly the expected 
 artifacts exist. `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
+`codeql-self.yml` runs CodeQL on this repository through its own `codeql.yml`.
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.
