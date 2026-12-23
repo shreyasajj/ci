@@ -1,0 +1,33 @@
+# CodeQL for this repository, through its own reusable workflow (codeql.yml) at the same commit, so
+# a pull request also tests its changes to that workflow. Every pull request is analysed,
+# Dependabot's included (GitHub's default setup skips those, and the default branch ruleset blocks a
+# merge that has no CodeQL results). Default setup must stay off: turning it on disables this
+# workflow and blocks its uploads.
+#
+# queries is empty on purpose: it selects CodeQL's default query suite, the one default setup runs.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  codeql:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: ./.github/workflows/codeql.yml
+    with:
+      languages: '["python", "actions"]'
+      queries: ""

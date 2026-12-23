@@ -3,7 +3,7 @@
 # are never auto-merged: review and merge them yourself.
 #
 # Before use: store CI_APP_ID and CI_APP_PRIVATE_KEY as Actions secrets.
-# Needs CodeQL code scanning (default or advanced setup), so public repositories only.
+# Needs CodeQL code scanning (codeql.yml), so public repositories only.
 name: CodeQL fix PRs
 
 on:

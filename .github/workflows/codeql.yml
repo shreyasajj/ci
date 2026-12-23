@@ -1,7 +1,8 @@
-# CodeQL advanced setup, for languages GitHub's default setup can't build (Kotlin/Android with a
-# manual Gradle build, C++). Each language is its own job. Interpreted languages (python,
-# javascript-typescript, actions, ruby, rust) always use build mode none; build-mode applies to the
-# compiled ones (c-cpp, csharp, go, java-kotlin, swift).
+# CodeQL for every public repository, in place of GitHub's default setup, which skips Dependabot's
+# pull requests and can't build some projects (Kotlin/Android with a manual Gradle build). Each
+# language is its own job. Interpreted languages (python, javascript-typescript, actions, ruby,
+# rust) always use build mode none; build-mode applies to the compiled ones (c-cpp, csharp, go,
+# java-kotlin, swift).
 name: CodeQL
 
 on:
@@ -33,7 +34,9 @@ on:
         type: string
         default: ""
       queries:
-        description: CodeQL query suite.
+        description: >-
+          CodeQL query suite. An explicitly empty value ("") selects CodeQL's default suite, the one
+          GitHub's default setup runs.
         type: string
         default: security-extended
 
