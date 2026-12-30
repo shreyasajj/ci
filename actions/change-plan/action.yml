@@ -1,0 +1,74 @@
+name: Change plan
+description: >-
+  Decide from the files a change touches which platforms it is tested on, with the rules of the
+  repository. Anything the rules do not know adds platforms. Needs a checkout and Python 3.11 or
+  later. The plan is also kept as an artifact.
+inputs:
+  rules:
+    description: The rules file (TOML), relative to the workspace.
+    default: .github/ci-plan.toml
+  targets:
+    description: The platform matrix (JSON), relative to the workspace.
+    required: true
+  mode:
+    description: >-
+      auto (from the changed files), expand (every platform of tiers.pr) or none (only those of
+      force). Runs without a change to compare, such as a manual one, are planned as expand in auto.
+    default: auto
+  force:
+    description: Space-separated ids of targets to add with every test selected, whatever changed.
+    default: ""
+  check:
+    description: '"true" also fails when a tracked file belongs to no class.'
+    default: "false"
+  result-name:
+    description: Name of the test artifact each platform's job leaves, with {id} for the target.
+    default: ci-tests-integration-platform-{id}-integration
+  artifact:
+    description: Name of the artifact with the plan (ci-plan.json).
+    default: ci-plan
+outputs:
+  matrix:
+    description: 'The jobs as {"include": [{id, platform, image, runs-on, method, select, reason}]}.'
+    value: ${{ steps.plan.outputs.matrix }}
+  legs:
+    description: How many there are. GitHub refuses an empty matrix, so the job needs `if` on this.
+    value: ${{ steps.plan.outputs.legs }}
+  required-results:
+    description: Newline list of the test artifacts they must leave, for the report.
+    value: ${{ steps.plan.outputs.required-results }}
+  classes:
+    description: Space-separated classes of the changed files.
+    value: ${{ steps.plan.outputs.classes }}
+runs:
+  using: composite
+  steps:
+    - name: Plan
+      id: plan
+      shell: bash
+      env:
+        RULES: ${{ inputs.rules }}
+        TARGETS: ${{ inputs.targets }}
+        MODE: ${{ inputs.mode }}
+        FORCE: ${{ inputs.force }}
+        CHECK: ${{ inputs.check }}
+        RESULT_NAME: ${{ inputs.result-name }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      run: |
+        case "$CHECK" in
+          true) check=(--check) ;;
+          false) check=() ;;
+          *) echo "::error::check must be true or false, got '$CHECK'"; exit 2 ;;
+        esac
+        cd "$GITHUB_WORKSPACE"
+        python3 "$GITHUB_ACTION_PATH/../../scripts/change_plan.py" --rules="$RULES" --targets="$TARGETS" \
+          --mode="$MODE" --force="$FORCE" --base="$BASE" --result-name="$RESULT_NAME" "${check[@]}" \
+          --plan="$RUNNER_TEMP/ci-plan.json"
+        echo "file=$RUNNER_TEMP/ci-plan.json" >> "$GITHUB_OUTPUT"
+    - name: Keep the plan
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.plan.outputs.file }}
+        retention-days: 7
+        if-no-files-found: error
