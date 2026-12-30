@@ -1,0 +1,30 @@
+name: Download inputs
+description: >-
+  Download the artifacts of this run whose names match, merged into one directory that the rest of
+  the job sees as CI_INPUTS_DIR. A name that matches nothing is no error: the command decides what
+  it needs. Not for a job whose files are released.
+inputs:
+  artifacts:
+    description: Newline list of artifact names, with * and ? as wildcards.
+    required: true
+runs:
+  using: composite
+  steps:
+    # The path comes from the shell: in a container, the runner context names the host's directory.
+    - name: Prepare
+      id: prepare
+      shell: bash
+      env:
+        ARTIFACTS: ${{ inputs.artifacts }}
+      run: |
+        scripts="$GITHUB_ACTION_PATH/../../scripts"
+        python3 "$scripts/input_patterns.py" --patterns "$ARTIFACTS"
+        mkdir -p "$RUNNER_TEMP/ci-inputs"
+        echo "path=$RUNNER_TEMP/ci-inputs" >> "$GITHUB_OUTPUT"
+        python3 "$scripts/env_lines.py" --lines "CI_INPUTS_DIR=$RUNNER_TEMP/ci-inputs"
+    - name: Download
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ steps.prepare.outputs.pattern }}
+        path: ${{ steps.prepare.outputs.path }}
+        merge-multiple: true

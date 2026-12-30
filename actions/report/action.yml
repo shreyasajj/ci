@@ -17,6 +17,11 @@ inputs:
       "true" also fails a level run whose command succeeded without reporting a single test, and
       an expected test (test-level's expected) whose tests were all skipped.
     default: "false"
+  required-results:
+    description: >-
+      Newline list of test artifact names (ci-tests-<level>-<id>) that must be in the run and hold a
+      test case. A missing one fails the report, also when the job that writes it was skipped.
+    default: ""
 runs:
   using: composite
   steps:
@@ -140,6 +145,7 @@ runs:
         INPUT_GATES: ${{ inputs.gates }}
         INPUT_NEEDS: ${{ inputs.needs }}
         INPUT_STRICT: ${{ inputs.strict-results }}
+        INPUT_REQUIRED: ${{ inputs.required-results }}
         WORKSPACE: ${{ github.workspace }}
         PLANNED: ${{ steps.plan.outputs.tests-names }}
       run: |
@@ -159,6 +165,7 @@ runs:
           --coverage-failed "$failed" \
           --artifacts "$PLANNED" \
           --strict-results "$INPUT_STRICT" \
+          --required "$INPUT_REQUIRED" \
           --root "$WORKSPACE" > "$RUNNER_TEMP/ci-report.md"
         status=$?
         set -e

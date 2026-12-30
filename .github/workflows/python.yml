@@ -111,6 +111,14 @@ on:
           The report does not read them. Empty means nothing is uploaded.
         type: string
         default: ""
+      download-artifacts:
+        description: >-
+          Newline list of names (with * and ? as wildcards) of artifacts of this run that each level
+          job downloads before its setup, merged into $CI_INPUTS_DIR. The jobs that upload them must
+          be in the needs of the calling job. A name that matches nothing is no error: the setup or
+          the level's command decides what it needs. Empty means nothing is downloaded.
+        type: string
+        default: ""
       combine-levels:
         description: >-
           Jobs to run as one, with one setup: two or more of lint, unit, component and
@@ -171,6 +179,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Download the inputs
+        if: inputs.download-artifacts != '' && contains(format(' {0} ', inputs.combine-levels), ' lint ')
+        uses: $/actions/download-inputs
+        with:
+          artifacts: ${{ inputs.download-artifacts }}
       - name: Set up
         if: inputs.lint != ''
         id: setup
@@ -291,6 +304,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Download the inputs
+        if: inputs.download-artifacts != ''
+        uses: $/actions/download-inputs
+        with:
+          artifacts: ${{ inputs.download-artifacts }}
       - name: Set up
         id: setup
         uses: $/actions/python-setup
@@ -385,6 +403,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Download the inputs
+        if: inputs.download-artifacts != ''
+        uses: $/actions/download-inputs
+        with:
+          artifacts: ${{ inputs.download-artifacts }}
       - name: Set up
         id: setup
         uses: $/actions/python-setup
@@ -465,6 +488,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Download the inputs
+        if: inputs.download-artifacts != ''
+        uses: $/actions/download-inputs
+        with:
+          artifacts: ${{ inputs.download-artifacts }}
       - name: Set up
         id: setup
         uses: $/actions/python-setup

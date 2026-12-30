@@ -21,6 +21,13 @@ on:
           expected test (expected-<level>) whose tests were all skipped.
         type: boolean
         default: false
+      required-results:
+        description: >-
+          Newline list of test artifact names (ci-tests-<level>-<id>) that must be in the run and
+          hold a test case. A missing one fails the report by name, also when the job that should
+          have written it was skipped, which is no failure otherwise.
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -41,3 +48,4 @@ jobs:
           gates: ${{ inputs.gates }}
           needs: ${{ inputs.needs }}
           strict-results: ${{ inputs.strict-results }}
+          required-results: ${{ inputs.required-results }}

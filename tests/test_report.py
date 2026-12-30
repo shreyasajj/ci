@@ -582,3 +582,64 @@ def test_cli_strict_results(tmp_path, capsys):
     out, err = capsys.readouterr()
     assert "no results: the command succeeded but reported no test" in out
     assert "::error::unit tests failed" in err
+
+
+SKIPPED_PLATFORM = json.dumps({"ci": {"result": "success"}, "platforms": {"result": "skipped"}})
+
+
+def empty_artifact(res, name, junit=None):
+    (res / name).mkdir(parents=True)
+    (res / name / "outcome.json").write_text(json.dumps({"outcome": "success", "id": name}))
+    if junit is not None:
+        (res / name / "junit.xml").write_text(junit)
+
+
+def test_cli_required_results_present(tmp_path, capsys):
+    res = tmp_path / "res"
+    passing_unit_artifact(res)
+    required = "\n  ci-tests-unit-a \n\nci-tests-unit-a\n"
+    assert run_cli(res, tmp_path / "cov", "--required", required) == 0
+    with_input = capsys.readouterr()
+    assert run_cli(res, tmp_path / "cov", "--required", "") == 0
+    assert run_cli(res, tmp_path / "cov") == 0
+    assert capsys.readouterr().out == with_input.out * 2
+
+
+def test_cli_required_results_missing_though_its_job_was_skipped(tmp_path, capsys):
+    res = tmp_path / "res"
+    passing_unit_artifact(res)
+    arguments = ("--needs", SKIPPED_PLATFORM)
+    assert run_cli(res, tmp_path / "cov", *arguments) == 0
+    capsys.readouterr()
+    required = "ci-tests-unit-a\nci-tests-integration-platform-x\nci-tests-unit-b"
+    assert run_cli(res, tmp_path / "cov", *arguments, "--required", required) == 1
+    out, err = capsys.readouterr()
+    for name in ("ci-tests-integration-platform-x", "ci-tests-unit-b"):
+        message = f"the required test results '{name}' are not in this run"
+        assert f"::error::{message}" in err and f"- {message}" in out
+    assert "'ci-tests-unit-a'" not in err
+
+
+@pytest.mark.parametrize("junit", [None, '<testsuite name="s"/>', "<testsuite"])
+def test_cli_required_results_without_a_test_case(tmp_path, capsys, junit):
+    res = tmp_path / "res"
+    passing_unit_artifact(res)
+    empty_artifact(res, "ci-tests-unit-b", junit)
+    assert run_cli(res, tmp_path / "cov", "--required", "ci-tests-unit-b") == 1
+    message = "::error::the required test results 'ci-tests-unit-b' hold no test case"
+    assert message in capsys.readouterr().err
+
+
+def test_cli_required_results_one_file_with_a_test_is_enough(tmp_path):
+    res = tmp_path / "res"
+    empty_artifact(res, "ci-tests-unit-b", '<testsuite name="s"/>')
+    (res / "ci-tests-unit-b/more.xml").write_text('<testsuite name="s"><testcase name="t"/></testsuite>')
+    assert run_cli(res, tmp_path / "cov", "--required", "ci-tests-unit-b") == 0
+
+
+@pytest.mark.parametrize("name", ["ci-tests-e2e-a", "files-unit", "ci-tests-unit-", "ci-tests-unit-../a"])
+def test_cli_required_results_must_name_test_artifacts(tmp_path, capsys, name):
+    passing_unit_artifact(tmp_path / "res")
+    assert run_cli(tmp_path / "res", tmp_path / "cov", "--required", name) == 1
+    error = f"::error::required-results: {name!r} is not a name like ci-tests-<level>-<id>"
+    assert error in capsys.readouterr().err

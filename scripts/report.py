@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from cobertura import CoberturaError, FileCoverage, parse_cobertura, total
-from junit import LevelResult, Row, TestCase, load_level, relative
+from junit import JunitError, LevelResult, Row, TestCase, load_level, parse_junit, relative
 from markdown import cap_lines, cell
 
 LEVELS = ("unit", "component", "integration")
@@ -369,6 +369,32 @@ def _load_tests(
     return tests, problems
 
 
+def _has_test(directory: Path) -> bool:
+    for file in directory.rglob("*.xml"):
+        try:
+            if parse_junit(file):
+                return True
+        except JunitError:
+            continue  # reported with its level
+    return False
+
+
+def missing_results(results: Path, required: Iterable[str]) -> list[str]:
+    """One problem per required test artifact that is absent or has no test case.
+
+    Whatever became of the job that should have written it: a skipped job is no failure by itself.
+    """
+    problems = []
+    for name in dict.fromkeys(required):
+        if not ARTIFACT.fullmatch(name) or "/" in name:
+            problems.append(f"required-results: {name!r} is not a name like ci-tests-<level>-<id>")
+        elif not (results / name).is_dir():
+            problems.append(f"the required test results {name!r} are not in this run")
+        elif not _has_test(results / name):
+            problems.append(f"the required test results {name!r} hold no test case")
+    return problems
+
+
 def _load_coverage(directory: Path, root: str) -> tuple[dict[str, Coverage | None], list[str]]:
     coverage: dict[str, Coverage | None] = {}
     unreadable: list[str] = []
@@ -403,6 +429,9 @@ def main(argv: list[str] | None = None) -> int:
         choices=["true", "false"],
         help="true: fail a test run without any test case, and an expected test that was skipped",
     )
+    parser.add_argument(
+        "--required", default="", help="newline list of test artifact names that must hold a test"
+    )
     parser.add_argument("--root", default=os.environ.get("GITHUB_WORKSPACE") or os.getcwd())
     args = parser.parse_args(argv)
     try:
@@ -424,8 +453,10 @@ def main(argv: list[str] | None = None) -> int:
     planned = [name.strip() for name in args.artifacts.splitlines() if name.strip()]
     tests, layout = _load_tests(args.results, args.root, planned, args.strict_results == "true")
     expected, declared = declared_levels(raw)
+    required = [name.strip() for name in args.required.splitlines() if name.strip()]
+    problems = [*layout, *declared, *missing_results(args.results, required)]
     markdown, reasons = render(
-        args.title, tests, coverage, gates, needs, unreadable, merge_failed, expected, [*layout, *declared]
+        args.title, tests, coverage, gates, needs, unreadable, merge_failed, expected, problems
     )
     sys.stdout.write(markdown)
     for reason in reasons:
