@@ -995,7 +995,7 @@ needs only `python3`, no binutils. The job summary lists the newest version each
 | `title` | `ELF floor` | Heading of the table. |
 
 An empty limit is not checked, but at least one must be set. Versions compare numerically (2.4 is
-older than 2.39). A version without a known number, such as `GLIBC_PRIVATE`, fails when its library
+older than 2.39), and weak version references count like any other. A version without a known number, such as `GLIBC_PRIVATE`, fails when its library
 has a limit. An entry of `paths` with no ELF file in it fails, so a missing artifact never passes,
 and so do a damaged ELF file or archive and a package it can't look inside (`.deb`, `.rpm`, `.zst`,
 `.7z`, AppImage, snap, flatpak). Object files, static programs and separate debug files need nothing

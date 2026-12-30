@@ -76,7 +76,7 @@ def test_reads_every_size_and_byte_order(bits, order, machine, sections):
         ("libstdc++.so.6", "GLIBCXX_3.4.32"),
         ("libstdc++.so.6", "CXXABI_1.3.9"),
     ]
-    assert found.private_symbols == []
+    assert found.private_symbols == {}
 
 
 def test_files_without_needs():
@@ -199,6 +199,21 @@ def test_allowed_private_symbols(tmp_path, capsys, bits):
     code, out = check(tmp_path, capsys, data, *forbid, "_Zone")
     assert code == 1
     assert errors(out)[0].endswith(f"{PRIVATE} from libQt6Qml.so.6 is Qt's private ABI: _Ztwo")
+
+
+def test_private_symbols_are_named_with_their_library(tmp_path, capsys):
+    many = [f"_Z{n}" for n in range(60)]
+    data = elf(("libQt6Qml.so.6", [PRIVATE]), symbols=[(name, PRIVATE) for name in many])
+    _, out = check(tmp_path, capsys, data, "--forbid-qt-private", "true")
+    assert "_Z49 and 10 more" in errors(out)[0] and "_Z50" not in errors(out)[0]
+    # Each library has a version entry, so a number, of its own.
+    data = elf(
+        ("libQt6Gui.so.6", [PRIVATE]),
+        ("libQt6Qml.so.6", ["Qt_6.10_PRIVATE_API"]),
+        symbols=[("_Zgui", PRIVATE), ("_Zqml", "Qt_6.10_PRIVATE_API")],
+    )
+    _, out = check(tmp_path, capsys, data, "--forbid-qt-private", "true", "--allow-qt-private", "_Zgui")
+    assert errors(out)[0].endswith("app: Qt_6.10_PRIVATE_API from libQt6Qml.so.6 is Qt's private ABI: _Zqml")
 
 
 @pytest.mark.parametrize(

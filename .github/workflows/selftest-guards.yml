@@ -159,7 +159,8 @@ jobs:
               ]
               assert elf.versions == versions, (path, elf.versions, versions)
               assert elf.needed == needed, (path, elf.needed, needed)
-              assert sorted(elf.private_symbols) == sorted(private), path
+              named = sorted(name for names in elf.private_symbols.values() for name in names)
+              assert named == sorted(private), path
               files, needs, symbols = files + 1, needs + len(versions), symbols + len(private)
           print(f"{files} files, {needs} required versions, {symbols} private Qt symbols")
           assert files > 100 and needs > 500 and symbols > 100

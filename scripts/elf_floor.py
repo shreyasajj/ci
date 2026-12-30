@@ -32,6 +32,7 @@ ZIP_SUFFIXES = (".zip", ".pyz", ".whl")
 # Containers that hold files this script cannot see into; skipping one silently would pass it.
 OPAQUE_SUFFIXES = (".deb", ".rpm", ".7z", ".zst", ".tzst", ".appimage", ".snap", ".flatpak")
 MAX_DEPTH = 4
+MAX_SYMBOLS = 50  # named in one message
 MACHINES = {3: "x86", 20: "ppc", 21: "ppc64", 22: "s390x", 40: "arm", 62: "x86-64", 183: "aarch64"}
 MACHINES |= {243: "riscv", 258: "loongarch"}
 
@@ -78,8 +79,9 @@ class Elf:
     needed: list[str] = field(default_factory=list)
     # (library, symbol version), in file order.
     versions: list[tuple[str, str]] = field(default_factory=list)
-    # The symbols taken from Qt's private ABI; None when the file does not say which.
-    private_symbols: list[str] | None = field(default_factory=list)
+    # The symbols taken from Qt's private ABI, per entry of versions; None when the file does not
+    # say which.
+    private_symbols: dict[tuple[str, str], list[str]] | None = field(default_factory=dict)
     error: str = ""
 
 
@@ -200,7 +202,7 @@ def _parse_elf(path: str, data: bytes) -> Elf:
         return strings[offset:stop].decode()
 
     elf.needed = [string(offset) for offset in needed]
-    private: set[int] = set()
+    private: dict[int, tuple[str, str]] = {}
     if DT_VERNEED in tags:
         at = offset_of(tags[DT_VERNEED])
         for _ in range(tags.get(DT_VERNEEDNUM, 0)):
@@ -211,7 +213,7 @@ def _parse_elf(path: str, data: bytes) -> Elf:
                 elf.versions.append((string(library), string(name)))
                 kind = classify(string(name))
                 if kind and kind[2]:
-                    private.add(number)
+                    private[number] = elf.versions[-1]
                 aux += next_aux
             at += following
     if private and (symtab is None or DT_VERSYM not in tags):
@@ -220,8 +222,10 @@ def _parse_elf(path: str, data: bytes) -> Elf:
         numbers = offset_of(tags[DT_VERSYM])
         size = 24 if wide else 16
         for index in range(symtab[1] // size):
-            if read("H", numbers + 2 * index)[0] & 0x7FFF in private:
-                elf.private_symbols.append(string(read("I", symtab[0] + index * size)[0]))
+            source = private.get(read("H", numbers + 2 * index)[0] & 0x7FFF)
+            if source:
+                symbol = string(read("I", symtab[0] + index * size)[0])
+                elf.private_symbols.setdefault(source, []).append(symbol)
     return elf
 
 
@@ -297,10 +301,12 @@ def private_problem(elf: Elf, name: str, library: str, allowed: list[str]) -> st
     problem = f"{name} from {library} is Qt's private ABI"
     if elf.private_symbols is None:
         return f"{problem}, and without section headers its symbols are unknown"
-    if not elf.private_symbols:
+    symbols = elf.private_symbols.get((library, name))
+    if not symbols:
         return problem
-    extra = [symbol for symbol in elf.private_symbols if symbol not in allowed]
-    return f"{problem}: {', '.join(extra)}" if extra else ""
+    extra = [symbol for symbol in symbols if symbol not in allowed]
+    more = f" and {len(extra) - MAX_SYMBOLS} more" if len(extra) > MAX_SYMBOLS else ""
+    return f"{problem}: {', '.join(extra[:MAX_SYMBOLS])}{more}" if extra else ""
 
 
 def problems_of(elf: Elf, limits: Limits) -> list[str]:
