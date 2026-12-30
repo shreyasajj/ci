@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
 
+from annotations import escape_data as escape
+
 # Root elements of the XML coverage formats ReportGenerator reads: Cobertura, Clover and NCover
 # (coverage), JaCoCo (report), OpenCover (CoverageSession), dotCover (Root), Visual Studio
 # (CoverageDSPriv, results).
@@ -23,11 +25,6 @@ ARTIFACT = re.compile(r"ci-coverage-(unit|component|integration)-.+")
 LEVELS = ("unit", "component", "integration")
 LAYOUT = "every coverage artifact must be in its own ci-coverage-<level>-<id> folder"
 NO_JSON = "ReportGenerator cannot read JSON coverage; use an lcov or cobertura reporter"
-
-
-def escape(text: str) -> str:
-    """Escape text for a workflow command such as ::error::."""
-    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def _xml(path: Path) -> str | None:

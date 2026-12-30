@@ -1,0 +1,34 @@
+name: Forbid hosts
+description: >-
+  Fail when a git-tracked file, other than documentation, mentions a host that must not be
+  depended on. Each mention is an annotation and a row in the job summary.
+inputs:
+  hosts:
+    description: >-
+      Newline list of host names, such as archive.example.org. A name matches as a whole, in any
+      case; a subdomain is another host and needs its own line.
+    required: true
+  allow:
+    description: >-
+      Newline list of path globs, relative to working-directory, of files that may mention them.
+      * stays within a directory, ** crosses directories.
+    default: ""
+  title:
+    description: Heading of the summary section.
+    default: Forbidden hosts
+  working-directory:
+    description: Directory whose files are scanned.
+    default: "."
+runs:
+  using: composite
+  steps:
+    - name: Look for forbidden hosts
+      shell: bash
+      env:
+        INPUT_HOSTS: ${{ inputs.hosts }}
+        INPUT_ALLOW: ${{ inputs.allow }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_ROOT: ${{ inputs.working-directory }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/forbid_hosts.py" \
+          --hosts "$INPUT_HOSTS" --allow "$INPUT_ALLOW" --title "$INPUT_TITLE" --root "$INPUT_ROOT"
