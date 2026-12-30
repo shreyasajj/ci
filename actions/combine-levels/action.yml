@@ -1,0 +1,24 @@
+name: Combine levels
+description: Check the combine-levels input of a language workflow and fail when it cannot be followed.
+inputs:
+  levels:
+    description: The combine-levels input, names separated by spaces.
+    required: true
+  allowed:
+    description: Names the workflow can combine.
+    required: true
+  configured:
+    description: Names whose command is not empty.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check combine-levels
+      shell: bash
+      env:
+        LEVELS: ${{ inputs.levels }}
+        ALLOWED: ${{ inputs.allowed }}
+        CONFIGURED: ${{ inputs.configured }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/combine_levels.py" \
+          --levels "$LEVELS" --allowed "$ALLOWED" --configured "$CONFIGURED"

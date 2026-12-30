@@ -1,0 +1,153 @@
+name: Selftest combined levels
+
+# combine-levels of cpp.yml (in a container and on the runner) and python.yml: the levels run in one
+# job, apart from each other, and leave the artifacts separate jobs would, which the report reads.
+# ci.yml calls the same workflows without the input, as existing callers do.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-part2-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # setup would fail, so setup-combined replaced it. git works although HOME is another one: the
+  # checkout is trusted in the job's own git configuration.
+  combined-container:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: combined-container
+      container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      working-directory: examples/cpp
+      env: |
+        EXAMPLE_ENV_CHECK=set by job-env
+      setup: exit 1
+      setup-unit: exit 1
+      setup-combined: DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cmake make g++ gcovr
+      combine-levels: unit integration
+      unit: test "$EXAMPLE_ENV_CHECK" = "set by job-env" && sh run-level.sh unit
+      integration: git rev-parse HEAD && sh run-level.sh integration
+
+  # The unit level leaves a file in each of its directories and two processes, one of which left
+  # its session; the integration level must not see any of them.
+  combined-runner:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: combined-runner
+      runs-on: ubuntu-24.04
+      working-directory: examples/cpp
+      setup: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcovr
+      combine-levels: unit integration
+      unit: |
+        grep -q 'VERSION_ID="24.04"' /etc/os-release
+        touch "$HOME/left" "$TMPDIR/left" "$XDG_RUNTIME_DIR/left" "$XDG_CONFIG_HOME/left"
+        sleep 86399 &
+        setsid sleep 86399 &
+        sh run-level.sh unit
+      integration: |
+        test ! -e "$HOME/left"
+        test ! -e "$TMPDIR/left"
+        test ! -e "$XDG_RUNTIME_DIR/left"
+        test ! -e "$XDG_CONFIG_HOME/left"
+        test -z "${DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}"
+        if pgrep -x sleep -a | grep 86399; then exit 1; fi
+        sh run-level.sh integration
+
+  # Lint and unit in one job; the integration level is not listed, so it keeps its own.
+  combined-python:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: combined-python
+      working-directory: examples/python
+      source: example
+      combine-levels: lint unit
+      unit: tests/unit
+      integration: tests/integration
+      dependency-review: false
+
+  # The steps of a combined job whose first level fails: the next one still runs and uploads.
+  failing-first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A level that fails
+        id: first
+        continue-on-error: true
+        uses: ./actions/test-level
+        with:
+          level: unit
+          id: selftest-failing-first
+          isolate: "true"
+          artifacts: kept-first.txt
+          command: echo first > kept-first.txt && exit 3
+      - name: The next level
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
+        uses: ./actions/test-level
+        with:
+          level: integration
+          id: selftest-failing-second
+          isolate: "true"
+          artifacts: kept-second.txt
+          command: echo second > kept-second.txt
+      - name: A wrong combine-levels
+        id: wrong
+        continue-on-error: true
+        uses: ./actions/combine-levels
+        with:
+          levels: unit componet
+          allowed: unit component integration
+          configured: unit component
+      - name: Check that they failed
+        env:
+          OUTCOMES: ${{ steps.first.outcome }} ${{ steps.wrong.outcome }}
+        run: test "$OUTCOMES" = "failure failure"
+
+  # Not named `report`, so its check is not mistaken for the required `report / CI passed`. It waits
+  # for the combined calls only, but reads every test artifact of the run.
+  verify-combined:
+    needs: [combined-container, combined-runner, combined-python, failing-first]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check the artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh api "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '[.artifacts[].name | select(contains("combined-"))] | unique[]' | tee found
+          for call in container runner python; do
+            for level in unit integration; do
+              echo "ci-coverage-$level-combined-$call-$level"
+              echo "ci-tests-$level-combined-$call-$level"
+            done
+          done | sort > expected
+          sort found | diff expected -
+      - name: Download the kept files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: files-selftest-failing-*
+          path: kept
+      - name: Check that the level after a failed one uploaded
+        run: |
+          test "$(cat kept/files-selftest-failing-first/kept-first.txt)" = first
+          test "$(cat kept/files-selftest-failing-second/kept-second.txt)" = second
