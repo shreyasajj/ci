@@ -212,6 +212,44 @@ the commit the workflow ran from, using the caller's `GITHUB_TOKEN`. That only w
 repository is public: **keep shreyasajj/ci public.** Private callers depend on it too (a private
 repository on a personal account can call workflows from a public one).
 
+### Forbidden hosts
+
+A required check that downloads from one unreliable host stops every merge while that host is down.
+`forbid-hosts` keeps such a dependency from coming back: the lint job fails when a tracked file
+mentions a listed host, and `forbid-hosts-allow` names the few files that may, such as a scheduled
+workflow that tests against the live host and is not required.
+
+```yaml
+    with:
+      forbid-hosts: |
+        archive.example.org
+        ci/setup-live.sh
+      forbid-hosts-allow: |
+        .github/workflows/live.yml
+        ci/setup-live.sh
+```
+
+- **Entries.** A host name matches as a whole, in any case, with its subdomains:
+  `archive.example.org` is found in `https://archive.example.org/key` and
+  `eu.archive.example.org`, not in `my-archive.example.org` or `archive.example.org.net`. An entry
+  with a slash is a path of the repository, matched as text in the same way (a directory also
+  covers the files in it). List the allowed files themselves, as above, so that no other file runs
+  them: it would depend on the host without naming it. A path put together from variables, or
+  relative to another directory, is not recognised.
+- **Files.** Every git-tracked text file of the repository, whatever its type and including
+  comments: workflows, shell, Dockerfiles, compose files, Python, CMake, TOML, YAML, JSON, sources
+  and tests. Left out are Markdown, reStructuredText and AsciiDoc files, `LICENSE`, `COPYING`,
+  `NOTICE`, `AUTHORS`, `README` and `CHANGELOG` files without a suffix or in `.txt`, the `.txt`,
+  `.html` and `.svg` files under `doc/` or `docs/`, binary files, symbolic links and submodules.
+  The whole repository is scanned, whatever `working-directory` is, and the globs are relative to
+  its root (`*` stays within a directory, `**` crosses directories).
+- **The caller's own list** is not a mention: in a YAML file, the lines under `forbid-hosts:` and
+  `forbid-hosts-allow:` that hold only one of the entries are skipped. The same host elsewhere in
+  that file still fails.
+
+Each mention is an annotation on its line and a row in the job summary. The check also runs after a
+failed lint or set-up step. With `lint` empty, the job runs it without setting the project up.
+
 ## The reports
 
 All three are written to the run's summary page (`$GITHUB_STEP_SUMMARY`), as annotations and as
@@ -708,6 +746,8 @@ Caller permissions: `contents: read`.
 | `component` | `""` | pytest arguments of the component tests. |
 | `integration` | `""` | pytest arguments of the integration tests. |
 | `lint` | `ruff check` and `ruff format --check` | One `name: command` per line; empty skips lint. ruff (pinned) is installed when a check uses it and it isn't installed. |
+| `forbid-hosts` | `""` | Newline list of host names (subdomains included) no tracked file may mention, checked in the lint job even when `lint` is empty; an entry with a slash is a repository path (see [Forbidden hosts](#forbidden-hosts)). Empty: no check. |
+| `forbid-hosts-allow` | `""` | Newline list of path globs, relative to the repository root, of files that may mention them. |
 | `ha-validate` | `false` | Run hassfest and the HACS validation on the repository root. |
 | `dependency-review` | `true` | Review dependency changes on pull requests. |
 | `image-context` | `""` | Build context of a Docker image, relative to `working-directory`, built with a layer cache before each level's tests and loaded as `image-tag` (see [Images and kept files](#images-and-kept-files)). Empty: no image. |
@@ -732,6 +772,7 @@ Same jobs for npm projects (no HA validation). Caller permissions: `contents: re
 | `apt-packages`, `working-directory`, `env` | | As in python.yml. |
 | `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
 | `lint` | `lint: npm run lint` | One `name: command` per line; empty skips lint. |
+| `forbid-hosts`, `forbid-hosts-allow` | `""` | As in python.yml. |
 | `dependency-review` | `true` | As in python.yml. |
 | `image-context`, `image-file`, `image-tag`, `image-target`, `image-build-args`, `artifacts` | | As in python.yml. |
 | `timeout-minutes` | `30` | Timeout of each job. |
@@ -750,6 +791,7 @@ Same jobs for Gradle and Android projects. Caller permissions: `contents: read`.
 | `unit`, `component`, `integration` | `""` | Gradle tasks of each level, run as `./gradlew <tasks> --continue`. Include the coverage report task. |
 | `coverage` | JaCoCo, Kover and AGP report globs | Newline list of globs, relative to `working-directory`, of the coverage XML files to keep. |
 | `lint` | `android lint: ./gradlew lint` | One `name: command` per line; empty skips lint. |
+| `forbid-hosts`, `forbid-hosts-allow` | `""` | As in python.yml. |
 | `dependency-review` | `true` | As in python.yml. |
 | `image-context`, `image-file`, `image-tag`, `image-target`, `image-build-args`, `artifacts` | | As in python.yml. |
 | `timeout-minutes` | `45` | Timeout of each job. |
@@ -777,6 +819,7 @@ dependencies. Caller permissions: `contents: read`.
 | `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
 | `expected-unit`, `expected-component`, `expected-integration` | `""` | Newline list of test names that must appear in that level's results (`test-level`'s `expected`), so a test that skips itself fails the level. |
 | `lint` | `""` | One `name: command` per line; empty skips lint. |
+| `forbid-hosts`, `forbid-hosts-allow` | `""` | As in python.yml. |
 | `artifacts` | `""` | As in python.yml. There is no image input: the jobs run in a container, which has no docker. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
@@ -809,6 +852,7 @@ The job `CI passed`: tables and gates. Call it from a job named `report` with `i
 | `needs` | required | `${{ toJSON(needs) }}`. |
 | `gates` | `""` | Lines such as `combined=100` or `unit=90`. |
 | `title` | `Tests and coverage` | Heading of the report. |
+| `strict-results` | `false` | Also fail a level run whose command succeeded without reporting a single test, and a test listed in `expected-<level>` (test-level's `expected`) that was only skipped. Without it such a run counts as passed with 0 tests. |
 
 ### next-version.yml
 
@@ -919,9 +963,58 @@ Runs named checks and writes the lint table.
 | `title` | `Lint` | Heading of the table. |
 | `working-directory` | `.` | Directory the checks run in. |
 
+### forbid-hosts
+
+Fails when a tracked file mentions a host that must not be depended on; what the `forbid-hosts`
+input of the language workflows runs ([Forbidden hosts](#forbidden-hosts)). Needs a checkout and
+`python3`. Outside a git repository it scans every file of the directory.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `hosts` | required | Newline list of host names, or repository paths (with a slash). |
+| `allow` | `""` | Newline list of path globs, relative to `working-directory`, of files that may mention them. One that matches no file is a warning. |
+| `title` | `Forbidden hosts` | Heading of the table. |
+| `working-directory` | `.` | Directory whose files are scanned. |
+
+### elf-floor
+
+Fails when a built program or library would not load on the oldest system it is meant for, because
+it needs a newer glibc, libstdc++ or Qt than that system has. It reads each ELF file's required
+symbol versions (`.gnu.version_r`) and libraries (`DT_NEEDED`) itself, for any architecture, so it
+needs only `python3`, no binutils. The job summary lists the newest version each file needs.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `paths` | required | Newline list of files, directories, archives (tar, zip, `.pyz`, `.whl`) or globs, relative to the workspace. Archives inside directories and archives are searched too. |
+| `glibc` | `""` | Newest `GLIBC_` version allowed, such as `2.39`. |
+| `glibcxx` | `""` | Newest `GLIBCXX_` version allowed, such as `3.4.33`. From `3.4.21` on, `CXXABI_` is held to the version released with it. |
+| `qt` | `""` | Newest `Qt_` version allowed, such as `6.8`. |
+| `forbid-qt-private` | `false` | `true`: also fail on Qt's private ABI (`Qt_6_PRIVATE_API`), which works only with the Qt it was built with. |
+| `allow-qt-private` | `""` | Newline list of (mangled) symbols that may still come from it, with `forbid-qt-private: true`. The failure names the others. |
+| `allow-needed` | `""` | Newline list of the sonames, or globs, that files may need. |
+| `title` | `ELF floor` | Heading of the table. |
+
+An empty limit is not checked, but at least one must be set. Versions compare numerically (2.4 is
+older than 2.39), and weak version references count like any other. A version without a known number, such as `GLIBC_PRIVATE`, fails when its library
+has a limit. An entry of `paths` with no ELF file in it fails, so a missing artifact never passes,
+and so do a damaged ELF file or archive and a package it can't look inside (`.deb`, `.rpm`, `.zst`,
+`.7z`, AppImage, snap, flatpak). Object files, static programs and separate debug files need nothing
+and pass.
+
+```yaml
+      - uses: shreyasajj/ci/actions/elf-floor@latest
+        with:
+          paths: dist/*.tar.gz
+          glibc: "2.39"      # Ubuntu 24.04
+          glibcxx: "3.4.33"
+          qt: "6.8"
+          forbid-qt-private: "true"
+```
+
 ### report
 
-What `report.yml` runs; inputs `title`, `gates` and `needs` (default `{}`) as in report.yml. Needs
+What `report.yml` runs; inputs `title`, `gates`, `needs` (default `{}`) and `strict-results`
+(default `false`) as in report.yml. Needs
 `actions: read` to list and download the run's artifacts. It lists them through the REST API,
 takes each name from the latest attempt (see [Re-runs](#the-report-job)), and downloads each
 through the REST API into `<dir>/<artifact>/`, checking it against the listed digest.
@@ -1018,5 +1111,8 @@ keeps files from a level that fails on purpose, and checks exactly the expected 
 artifacts exist. `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
+`selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
+and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
+against `readelf` and `nm` on the runner's libraries.
 `codeql-self.yml` runs CodeQL on this repository through its own `codeql.yml`.
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.

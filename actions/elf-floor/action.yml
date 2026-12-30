@@ -1,0 +1,57 @@
+name: ELF floor
+description: >-
+  Fail when a built ELF file needs a newer glibc, libstdc++ or Qt than the oldest system it must
+  load on, or a library it may not need. The newest version each file needs is listed in the job
+  summary. Needs python3 only.
+inputs:
+  paths:
+    description: >-
+      Newline list of files, directories, archives (tar, zip, pyz, whl) or globs, relative to the
+      workspace. An entry in which no ELF file is found is an error.
+    required: true
+  glibc:
+    description: Newest GLIBC_ symbol version allowed, such as 2.39. Empty means not checked.
+    default: ""
+  glibcxx:
+    description: >-
+      Newest GLIBCXX_ symbol version allowed, such as 3.4.33; CXXABI_ is held to the version
+      released with it. Empty means not checked.
+    default: ""
+  qt:
+    description: Newest Qt_ symbol version allowed, such as 6.8. Empty means not checked.
+    default: ""
+  forbid-qt-private:
+    description: Also fail on Qt's private ABI, Qt_6_PRIVATE_API ("true" or "false").
+    default: "false"
+  allow-qt-private:
+    description: >-
+      Newline list of symbols (mangled, as the failure names them) that files may still take from
+      Qt's private ABI. Needs forbid-qt-private. Empty means none.
+    default: ""
+  allow-needed:
+    description: >-
+      Newline list of the sonames (or globs, such as libQt6*.so.6) that files may need. Empty
+      means not checked.
+    default: ""
+  title:
+    description: Heading of the summary section.
+    default: ELF floor
+runs:
+  using: composite
+  steps:
+    - name: Check the ELF files
+      shell: bash
+      env:
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_GLIBC: ${{ inputs.glibc }}
+        INPUT_GLIBCXX: ${{ inputs.glibcxx }}
+        INPUT_QT: ${{ inputs.qt }}
+        INPUT_PRIVATE: ${{ inputs.forbid-qt-private }}
+        INPUT_PRIVATE_ALLOWED: ${{ inputs.allow-qt-private }}
+        INPUT_NEEDED: ${{ inputs.allow-needed }}
+        INPUT_TITLE: ${{ inputs.title }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/elf_floor.py" \
+          --paths "$INPUT_PATHS" --glibc "$INPUT_GLIBC" --glibcxx "$INPUT_GLIBCXX" --qt "$INPUT_QT" \
+          --forbid-qt-private "$INPUT_PRIVATE" --allow-qt-private "$INPUT_PRIVATE_ALLOWED" \
+          --allow-needed "$INPUT_NEEDED" --title "$INPUT_TITLE"

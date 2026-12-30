@@ -95,6 +95,20 @@ on:
         description: "One `name: command` per line for run-checks. Empty skips lint."
         type: string
         default: ""
+      forbid-hosts:
+        description: >-
+          Newline list of host names (subdomains included) that no tracked file may mention,
+          documentation aside; an entry with a slash is a repository path. The lint job checks
+          them (actions/forbid-hosts) over the whole repository, whatever working-directory is,
+          and runs for them even when lint is empty. Empty means no check.
+        type: string
+        default: ""
+      forbid-hosts-allow:
+        description: >-
+          Newline list of path globs, relative to the repository root, of files that may mention
+          the forbid-hosts.
+        type: string
+        default: ""
       artifacts:
         description: >-
           Newline list of paths or globs, relative to working-directory, of files each level job
@@ -120,7 +134,7 @@ permissions: {}
 
 jobs:
   lint:
-    if: inputs.lint != ''
+    if: inputs.lint != '' || inputs.forbid-hosts != ''
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # An image without a digest becomes a name that cannot be pulled, so the job fails at once.
@@ -152,16 +166,25 @@ jobs:
         with:
           env: ${{ inputs.env }}
       - name: Set up
-        if: inputs.setup-lint != '' || inputs.setup != ''
+        if: inputs.lint != '' && (inputs.setup-lint != '' || inputs.setup != '')
         env:
           SETUP: ${{ inputs.setup-lint != '' && inputs.setup-lint || inputs.setup }}
         run: bash -eo pipefail -c "$SETUP"
       - name: Lint
+        if: inputs.lint != ''
         uses: $/actions/run-checks
         with:
           checks: ${{ inputs.lint }}
           title: ${{ inputs.name != '' && format('Lint ({0})', inputs.name) || 'Lint' }}
           working-directory: ${{ inputs.working-directory }}
+      # Also after a failed step, so the job reports both. Its own failure fails the job.
+      - name: Forbidden hosts
+        if: ${{ !cancelled() && inputs.forbid-hosts != '' }}
+        uses: $/actions/forbid-hosts
+        with:
+          hosts: ${{ inputs.forbid-hosts }}
+          allow: ${{ inputs.forbid-hosts-allow }}
+          title: ${{ inputs.name != '' && format('Forbidden hosts ({0})', inputs.name) || 'Forbidden hosts' }}
 
   unit:
     if: inputs.unit != ''

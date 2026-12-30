@@ -1,0 +1,166 @@
+name: Selftest guards
+
+# actions/forbid-hosts and actions/elf-floor on real files: each must fail where it should (those
+# steps continue on error and their outcome is checked) and pass where it should. The ELF parser
+# is compared with readelf and nm on the runner's own libraries, Qt's among them.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-guards-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  forbid-hosts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make a repository
+        run: |
+          mkdir -p fixture/ci
+          cd fixture
+          git init -q
+          echo 'curl https://live.example.invalid/key' > ci/live.sh
+          echo 'See https://live.example.invalid' > README.md
+          echo 'true' > ci/test.sh
+          git add -A
+      - name: A mention outside the allowed files
+        id: found
+        continue-on-error: true
+        uses: ./actions/forbid-hosts
+        with:
+          hosts: example.invalid
+          working-directory: fixture
+      - name: Check that it failed
+        env:
+          OUTCOME: ${{ steps.found.outcome }}
+        run: test "$OUTCOME" = failure
+      - name: The same mention in an allowed file
+        uses: ./actions/forbid-hosts
+        with:
+          hosts: |
+            example.invalid
+            ci/live.sh
+          allow: ci/live.sh
+          working-directory: fixture
+
+  # Lint is empty, so its job runs for the guard alone and sets nothing up: install would fail.
+  guard-only:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: guard-only
+      source: example
+      install: exit 1
+      lint: ""
+      forbid-hosts: forbidden.example.test
+      dependency-review: false
+
+  elf-floor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Qt's QML library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libqt6quick6
+      - name: Build an archive
+        run: |
+          printf '#include <iostream>\nint main() { std::cout << "hello" << std::endl; }\n' > hello.cpp
+          g++ -o hello hello.cpp
+          strip hello
+          tar -czf hello.tar.gz hello
+      - name: Above the floor
+        id: above
+        continue-on-error: true
+        uses: ./actions/elf-floor
+        with:
+          paths: hello.tar.gz
+          glibc: "2.2"
+      - name: No ELF file
+        id: none
+        continue-on-error: true
+        uses: ./actions/elf-floor
+        with:
+          paths: |
+            hello.tar.gz
+            hello.cpp
+          glibc: "2.99"
+      - name: Qt's private ABI
+        id: private
+        continue-on-error: true
+        uses: ./actions/elf-floor
+        with:
+          paths: /usr/lib/x86_64-linux-gnu/libQt6Quick.so.6
+          forbid-qt-private: "true"
+      - name: Check that they failed
+        env:
+          OUTCOMES: ${{ steps.above.outcome }} ${{ steps.none.outcome }} ${{ steps.private.outcome }}
+        run: test "$OUTCOMES" = "failure failure failure"
+      - name: Within the floor
+        uses: ./actions/elf-floor
+        with:
+          paths: hello.tar.gz
+          glibc: "2.99"
+          glibcxx: "3.4.99"
+          qt: "6.0"
+          forbid-qt-private: "true"
+          allow-needed: |
+            libc.so.6
+            libstdc++.so.6
+      - name: Compare with readelf and nm
+        shell: python
+        env:
+          PYTHONPATH: scripts
+        run: |
+          import re
+          import subprocess
+          from pathlib import Path
+
+          from elf_floor import parse_elf
+
+          def lines(*command):
+              return subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
+
+          files = needs = symbols = 0
+          for path in sorted(Path("/usr/lib/x86_64-linux-gnu").glob("*.so*")):
+              if path.is_symlink() or path.read_bytes()[:4] != b"\x7fELF":
+                  continue
+              elf = parse_elf(str(path), path.read_bytes())
+              versions, library = [], ""
+              for line in lines("readelf", "-W", "-V", str(path)):
+                  if match := re.search(r"Version: \d+  File: (\S+)", line):
+                      library = match[1]
+                  elif match := re.search(r"Name: (\S+)  Flags: .*  Version: \d+", line):
+                      if library and "Rev:" not in line:
+                          versions.append((library, match[1]))
+              dynamic = "\n".join(lines("readelf", "-W", "-d", str(path)))
+              needed = re.findall(r"\(NEEDED\).*\[(.+)\]", dynamic)
+              private = [
+                  line.split()[-1].split("@")[0]
+                  for line in lines("nm", "-D", "--undefined-only", str(path))
+                  if line.endswith("_PRIVATE_API")
+              ]
+              assert elf.versions == versions, (path, elf.versions, versions)
+              assert elf.needed == needed, (path, elf.needed, needed)
+              named = sorted(name for names in elf.private_symbols.values() for name in names)
+              assert named == sorted(private), path
+              files, needs, symbols = files + 1, needs + len(versions), symbols + len(private)
+          print(f"{files} files, {needs} required versions, {symbols} private Qt symbols")
+          assert files > 100 and needs > 500 and symbols > 100

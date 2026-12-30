@@ -40,6 +40,7 @@ jobs:
       gates: |
         unit=60
         combined=60
+      strict-results: true
 
   # publish-release's download (actions/release-artifacts) with one release artifact, then two.
   # It downloads and checks only; nothing is tagged or released.

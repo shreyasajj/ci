@@ -15,6 +15,12 @@ on:
         description: Heading of the report.
         type: string
         default: Tests and coverage
+      strict-results:
+        description: >-
+          Also fail a level run whose command succeeded without reporting a single test, and an
+          expected test (expected-<level>) whose tests were all skipped.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -34,3 +40,4 @@ jobs:
           title: ${{ inputs.title }}
           gates: ${{ inputs.gates }}
           needs: ${{ inputs.needs }}
+          strict-results: ${{ inputs.strict-results }}
