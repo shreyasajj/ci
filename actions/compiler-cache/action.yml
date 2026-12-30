@@ -1,0 +1,102 @@
+name: Compiler cache
+description: >-
+  Let CMake compile through ccache for the rest of the job, with its cache restored. Without ccache
+  on the PATH it warns and changes nothing. Pass the outputs to actions/cache-save after the build.
+inputs:
+  tool:
+    description: The compiler cache; only ccache.
+    default: ccache
+  name:
+    description: Name of the build configuration, part of the key.
+    default: ""
+  key-files:
+    description: As in actions/cache-restore, such as the file with the compiler flags.
+    default: ""
+  key-commands:
+    description: As in actions/cache-restore. The versions of the compilers and ccache are always added.
+    default: ""
+  working-directory:
+    description: Directory the commands run in, relative to the workspace.
+    default: "."
+  container:
+    description: Image the job runs in, part of the key. Empty means the runner itself.
+    default: ""
+  save:
+    description: As in actions/cache-restore.
+    default: default-branch
+outputs:
+  enabled:
+    description: '"true" when ccache is used.'
+    value: ${{ steps.setup.outputs.enabled }}
+  hit:
+    description: As in actions/cache-restore.
+    value: ${{ steps.restore.outputs.hit }}
+  save:
+    description: As in actions/cache-restore.
+    value: ${{ steps.restore.outputs.save }}
+  key:
+    description: As in actions/cache-restore.
+    value: ${{ steps.restore.outputs.key }}
+  paths:
+    description: As in actions/cache-restore.
+    value: ${{ steps.restore.outputs.paths }}
+  ingredients:
+    description: As in actions/cache-restore.
+    value: ${{ steps.restore.outputs.ingredients }}
+runs:
+  using: composite
+  steps:
+    - name: Set up ccache
+      id: setup
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        NAME: ${{ inputs.name }}
+        COMMANDS: ${{ inputs.key-commands }}
+      run: |
+        if [ "$TOOL" != ccache ]; then
+          echo "::error::compiler-cache must be ccache, got '$TOOL'"
+          exit 1
+        fi
+        if ! command -v ccache > /dev/null; then
+          echo "::warning::ccache is not installed after the setup, so nothing is cached"
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        mkdir -p "$RUNNER_TEMP/ccache"
+        # ccache itself compares the compiler's content and everything the compiler reads.
+        python3 "$GITHUB_ACTION_PATH/../../scripts/env_lines.py" --lines "
+          CCACHE_DIR=$RUNNER_TEMP/ccache
+          CCACHE_COMPILERCHECK=content
+          CCACHE_BASEDIR=$GITHUB_WORKSPACE
+          CCACHE_MAXSIZE=1G
+          CMAKE_C_COMPILER_LAUNCHER=ccache
+          CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        {
+          echo "enabled=true"
+          echo "name=ccache-$(printf %s "${NAME:-ci}" | tr -c 'A-Za-z0-9._-' -)"
+          echo "commands<<CI_COMMANDS_END"
+          for tool in cc c++ clang clang++ ccache; do
+            if command -v "$tool" > /dev/null; then echo "$tool --version"; fi
+          done
+          printf '%s\n' "$COMMANDS"
+          echo "CI_COMMANDS_END"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore
+      id: restore
+      if: steps.setup.outputs.enabled == 'true'
+      uses: $/actions/cache-restore
+      with:
+        name: ${{ steps.setup.outputs.name }}
+        paths: $RUNNER_TEMP/ccache
+        key-files: ${{ inputs.key-files }}
+        key-commands: ${{ steps.setup.outputs.commands }}
+        working-directory: ${{ inputs.working-directory }}
+        container: ${{ inputs.container }}
+        suffix: ${{ github.sha }}
+        restore-prefix: "true"
+        save: ${{ inputs.save }}
+    - name: Count from zero
+      if: steps.setup.outputs.enabled == 'true'
+      shell: bash
+      run: ccache --zero-stats
