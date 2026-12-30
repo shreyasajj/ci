@@ -124,6 +124,24 @@ on:
         description: Runner label of the lint and level jobs, such as ubuntu-24.04-arm.
         type: string
         default: ubuntu-latest
+      pip-cache:
+        description: >-
+          Keep pip's downloads in a cache, saved only by the default branch's pushes, schedules and
+          manual runs. Needs pip-cache-paths. Virtual environments and results are not cached.
+        type: boolean
+        default: false
+      pip-cache-paths:
+        description: >-
+          Newline list of globs, relative to the workspace, of the lock or requirements files that
+          decide what pip downloads: the key of pip-cache.
+        type: string
+        default: ""
+      workflow-policy:
+        description: >-
+          Also check in the lint job that no release job of this repository uses a cache or another
+          job's files and that only the default branch saves caches (actions/workflow-policy).
+        type: boolean
+        default: false
       timeout-minutes:
         description: Timeout of each job.
         type: number
@@ -147,7 +165,7 @@ jobs:
   # that would be one more (skipped) check for every other caller, and so would a computed name: GitHub
   # shows the expression itself as the name of a skipped job.
   lint:
-    if: inputs.lint != '' || inputs.forbid-hosts != '' || contains(format(' {0} ', inputs.combine-levels), ' lint ')
+    if: inputs.lint != '' || inputs.forbid-hosts != '' || inputs.workflow-policy || contains(format(' {0} ', inputs.combine-levels), ' lint ')
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
@@ -181,6 +199,8 @@ jobs:
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
+          pip-cache: ${{ inputs.pip-cache }}
+          pip-cache-paths: ${{ inputs.pip-cache-paths }}
           coverage-source: ${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && inputs.source || '' }}
       - name: Install ruff
         if: inputs.lint != ''
@@ -206,6 +226,9 @@ jobs:
           hosts: ${{ inputs.forbid-hosts }}
           allow: ${{ inputs.forbid-hosts-allow }}
           title: ${{ inputs.name != '' && format('Forbidden hosts ({0})', inputs.name) || 'Forbidden hosts' }}
+      - name: Workflow policy
+        if: ${{ !cancelled() && inputs.workflow-policy }}
+        uses: $/actions/workflow-policy
       # The combined levels, also after failed checks or a failed level (their results count too), but
       # not when the setup failed.
       - name: Build the image
@@ -300,6 +323,8 @@ jobs:
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
+          pip-cache: ${{ inputs.pip-cache }}
+          pip-cache-paths: ${{ inputs.pip-cache-paths }}
           coverage-source: ${{ inputs.source }}
       - name: Build the image
         if: inputs.image-context != ''
@@ -394,6 +419,8 @@ jobs:
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
+          pip-cache: ${{ inputs.pip-cache }}
+          pip-cache-paths: ${{ inputs.pip-cache-paths }}
           coverage-source: ${{ inputs.source }}
       - name: Build the image
         if: inputs.image-context != ''
@@ -474,6 +501,8 @@ jobs:
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
+          pip-cache: ${{ inputs.pip-cache }}
+          pip-cache-paths: ${{ inputs.pip-cache-paths }}
           coverage-source: ${{ inputs.source }}
       - name: Build the image
         if: inputs.image-context != ''

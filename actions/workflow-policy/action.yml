@@ -1,0 +1,16 @@
+name: Workflow policy
+description: >-
+  Fail when a repository's workflows let a release depend on a cache or on another job's files, or
+  let a run other than the default branch's own write a cache.
+inputs:
+  directory:
+    description: Directory of the workflows, relative to the workspace.
+    default: .github/workflows
+runs:
+  using: composite
+  steps:
+    - name: Check the workflows
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/workflow_policy.py" "$GITHUB_WORKSPACE/$DIRECTORY"

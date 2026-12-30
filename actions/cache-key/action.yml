@@ -1,0 +1,76 @@
+name: Cache key
+description: >-
+  Compute the exact key of an Actions cache entry from what its content depends on, and whether this
+  run may save it. actions/cache-restore uses it; on its own it only computes.
+inputs:
+  name:
+    description: First part of the key (letters, digits, ".", "_" and "-").
+    required: true
+  paths:
+    description: >-
+      Newline list of files or directories to cache, relative to the workspace or starting with
+      $RUNNER_TEMP/. The first must be a directory; the key's ingredients are kept in it.
+    required: true
+  key-files:
+    description: >-
+      Newline list of globs, relative to the workspace, of files whose content is part of the key.
+      A glob that matches nothing fails.
+    default: ""
+  key-commands:
+    description: Newline list of commands whose output is part of the key. One that fails, fails the step.
+    default: ""
+  working-directory:
+    description: Directory the commands run in, relative to the workspace.
+    default: "."
+  container:
+    description: Image the job runs in, part of the key. Empty means the runner itself.
+    default: ""
+  suffix:
+    description: Last part of the key, such as a commit. It is not among the ingredients.
+    default: ""
+  restore-prefix:
+    description: '"true" also restores the newest entry that differs in the suffix only.'
+    default: "false"
+  save:
+    description: >-
+      Who may save: default-branch (only pushes, schedules and manual runs of the default branch),
+      never or always.
+    default: default-branch
+outputs:
+  key:
+    description: The full key, <name>-<hash of the ingredients>[-<suffix>].
+    value: ${{ steps.plan.outputs.key }}
+  restore-keys:
+    description: The key without its suffix with restore-prefix, else empty.
+    value: ${{ steps.plan.outputs.restore-keys }}
+  save:
+    description: '"true" when this run may save the entry.'
+    value: ${{ steps.plan.outputs.save }}
+  paths:
+    description: The absolute paths.
+    value: ${{ steps.plan.outputs.paths }}
+  ingredients:
+    description: What the hash covers, as JSON.
+    value: ${{ steps.plan.outputs.ingredients }}
+runs:
+  using: composite
+  steps:
+    - name: Compute the key
+      id: plan
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        PATHS: ${{ inputs.paths }}
+        FILES: ${{ inputs.key-files }}
+        COMMANDS: ${{ inputs.key-commands }}
+        DIRECTORY: ${{ inputs.working-directory }}
+        CONTAINER: ${{ inputs.container }}
+        SUFFIX: ${{ inputs.suffix }}
+        RESTORE_PREFIX: ${{ inputs.restore-prefix }}
+        SAVE: ${{ inputs.save }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/cache_key.py" plan --name="$NAME" --paths="$PATHS" \
+          --files="$FILES" --commands="$COMMANDS" --directory="$DIRECTORY" --container="$CONTAINER" \
+          --suffix="$SUFFIX" --restore-prefix="$RESTORE_PREFIX" --save="$SAVE" \
+          --default-branch="$DEFAULT_BRANCH"

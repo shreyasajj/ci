@@ -1,0 +1,32 @@
+name: Save a cache
+description: >-
+  Save what actions/cache-restore prepared, unless the paths hold something that is never cached
+  (test results, credentials, signing material, virtual environments). Run it only when that
+  action's save output is "true".
+inputs:
+  key:
+    description: The key output of actions/cache-restore.
+    required: true
+  paths:
+    description: Its paths output.
+    required: true
+  ingredients:
+    description: Its ingredients output.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check the content
+      id: seal
+      shell: bash
+      env:
+        PATHS: ${{ inputs.paths }}
+        INGREDIENTS: ${{ inputs.ingredients }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/cache_key.py" seal --paths="$PATHS" --ingredients="$INGREDIENTS"
+    - name: Save
+      if: steps.seal.outputs.save == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.paths }}
+        key: ${{ inputs.key }}

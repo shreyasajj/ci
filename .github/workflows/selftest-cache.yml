@@ -1,0 +1,211 @@
+name: Selftest caches
+
+# The cache inputs of cpp.yml and python.yml, saved and restored under names of this run only, so
+# no entry of another run can stand in; and the policy check. ci.yml calls the same workflows
+# without the inputs, as existing callers do.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # First run: nothing to restore; the level fills the store and compiles everything.
+  cold:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: cache-cold-${{ github.run_id }}-${{ github.run_attempt }}
+      working-directory: examples/cpp
+      setup: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcovr ccache
+      cache-paths: |
+        examples/cpp/store
+        $RUNNER_TEMP/more
+      cache-key: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+      cache-key-files: examples/cpp/CMakeLists.txt
+      cache-key-commands: c++ -dumpfullversion
+      cache-key-suffix: cold
+      cache-save: always
+      unit: |
+        test ! -e store
+        mkdir store "$RUNNER_TEMP/more"
+        echo first > store/bundle
+        echo more > "$RUNNER_TEMP/more/file"
+        sh run-level.sh unit
+
+  # Another runner, another suffix: the newest entry with the same ingredients is found by prefix.
+  # cache-save is the default, so on a pull request nothing is saved.
+  warm:
+    needs: cold
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: cache-warm
+      working-directory: examples/cpp
+      setup: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcovr
+      cache-paths: |
+        examples/cpp/store
+        $RUNNER_TEMP/more
+      cache-key: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+      cache-key-files: examples/cpp/CMakeLists.txt
+      cache-key-commands: c++ -dumpfullversion
+      cache-key-suffix: warm
+      cache-restore-prefix: true
+      # ccache is not installed here: a warning, and the level compiles normally.
+      compiler-cache: ccache
+      unit: |
+        test "$(cat store/bundle)" = first
+        test "$(cat "$RUNNER_TEMP/more/file")" = more
+        test -z "${CMAKE_CXX_COMPILER_LAUNCHER:-}"
+        sh run-level.sh unit
+
+  # Other ingredients under the same name: nothing may be restored.
+  other-ingredients:
+    needs: cold
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: cache-other
+      working-directory: examples/cpp
+      cache-paths: |
+        examples/cpp/store
+        $RUNNER_TEMP/more
+      cache-key: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+      cache-key-files: examples/cpp/CMakeLists.txt
+      cache-key-commands: echo another compiler
+      cache-key-suffix: cold
+      cache-restore-prefix: true
+      unit: test ! -e store && test ! -e "$RUNNER_TEMP/more"
+
+  # The same steps by hand, because the jobs of cpp.yml cannot show the outputs: two jobs compile
+  # the example with ccache, the second from the first one's cache only.
+  compiler-cache:
+    strategy:
+      max-parallel: 1
+      matrix:
+        round: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache
+      - name: Compiler cache
+        id: compiler
+        uses: ./actions/compiler-cache
+        with:
+          name: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+          key-files: examples/cpp/CMakeLists.txt
+          save: always
+      - name: Build
+        env:
+          ROUND: ${{ matrix.round }}
+          HIT: ${{ steps.compiler.outputs.hit }}
+          SAVE: ${{ steps.compiler.outputs.save }}
+        run: |
+          cmake -S examples/cpp -B build -DEXAMPLE_COVERAGE=ON
+          cmake --build build
+          ccache --show-stats
+          hits="$(ccache --print-stats | awk '$1 ~ /^(direct|preprocessed)_cache_hit$/ { n += $2 } END { print n + 0 }')"
+          misses="$(ccache --print-stats | awk '$1 == "cache_miss" { print $2 }')"
+          echo "round $ROUND: restored $HIT, $hits hits, $misses misses"
+          if [ "$ROUND" = 1 ]; then
+            test "$HIT $SAVE $hits" = "none true 0" && test "$misses" -gt 0
+          else
+            # The same commit: an exact hit, which is not saved again.
+            test "$HIT $SAVE $misses" = "exact false 0" && test "$hits" -gt 0
+          fi
+      - name: Save
+        if: steps.compiler.outputs.save == 'true'
+        uses: ./actions/cache-save
+        with:
+          key: ${{ steps.compiler.outputs.key }}
+          paths: ${{ steps.compiler.outputs.paths }}
+          ingredients: ${{ steps.compiler.outputs.ingredients }}
+
+  # pip downloads into a directory of its own; on a pull request it is never saved.
+  pip-cache:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: pip-cache
+      working-directory: examples/python
+      source: example
+      install: test "$PIP_CACHE_DIR" = "$RUNNER_TEMP/pip-cache" && pip install -r ../../actions/python-setup/requirements-cov.txt
+      pip-cache: true
+      pip-cache-paths: actions/python-setup/requirements-cov.txt
+      unit: tests/unit
+      lint: ""
+      dependency-review: false
+
+  # Restored content whose ingredients are not the key's is deleted, content never to be cached is
+  # not saved, and a wrong cache-save or path fails.
+  refusals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Who may save
+        id: key
+        uses: ./actions/cache-key
+        with:
+          name: selftest
+          paths: store
+      - name: Check the decision
+        env:
+          SAVE: ${{ steps.key.outputs.save }}
+          ALLOWED: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: test "$SAVE" = "$ALLOWED"
+      - name: Make a store with a key in it
+        run: mkdir store && echo secret > store/deploy.pem
+      - name: Not saved
+        uses: ./actions/cache-save
+        with:
+          key: selftest-refused-${{ github.run_id }}-${{ github.run_attempt }}
+          paths: ${{ steps.key.outputs.paths }}
+          ingredients: ${{ steps.key.outputs.ingredients }}
+      - name: Look for it
+        id: look
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: selftest-refused-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.key.outputs.paths }}
+      - name: A path outside the workspace
+        id: path
+        continue-on-error: true
+        uses: ./actions/cache-key
+        with:
+          name: selftest
+          paths: /etc
+      - name: Bad workflows
+        run: |
+          mkdir -p bad
+          printf 'on: push\njobs:\n  build:\n    steps:\n      - run: ccache gcc a.c\n' > bad/ci.yml
+      - name: The policy
+        id: policy
+        continue-on-error: true
+        uses: ./actions/workflow-policy
+        with:
+          directory: bad
+      - name: Check that they failed
+        env:
+          OUTCOMES: ${{ steps.path.outcome }} ${{ steps.policy.outcome }} ${{ steps.look.outputs.cache-matched-key }}
+        run: test "$OUTCOMES" = "failure failure "

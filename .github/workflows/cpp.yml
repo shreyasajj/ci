@@ -137,6 +137,58 @@ on:
         description: Runner label of every job, such as ubuntu-24.04-arm.
         type: string
         default: ubuntu-latest
+      cache-paths:
+        description: >-
+          Newline list of directories or files each level job restores after its setup and saves
+          after its tests, relative to the workspace or starting with $RUNNER_TEMP/; the first is a
+          directory. Never test results, credentials, signing material or virtual environments
+          (refused by name). Only for tests: a release must not depend on a cache. Empty means no
+          cache.
+        type: string
+        default: ""
+      cache-key:
+        description: First part of the cache's key (letters, digits, ".", "_" and "-"). Needed with cache-paths.
+        type: string
+        default: ""
+      cache-key-files:
+        description: >-
+          Newline list of globs, relative to the workspace, of files whose content is part of the
+          key of cache-paths and compiler-cache.
+        type: string
+        default: ""
+      cache-key-commands:
+        description: >-
+          Newline list of commands, run after the setup, whose output is part of the same keys,
+          such as the versions of the packages the content was built with.
+        type: string
+        default: ""
+      cache-key-suffix:
+        description: Last part of the key of cache-paths, such as a commit.
+        type: string
+        default: ""
+      cache-restore-prefix:
+        description: Also restore the newest entry whose key differs only in cache-key-suffix.
+        type: boolean
+        default: false
+      cache-save:
+        description: >-
+          Who saves the caches: default-branch (only its pushes, schedules and manual runs), never,
+          or always (every ref, for tests of the cache itself).
+        type: string
+        default: default-branch
+      compiler-cache:
+        description: >-
+          ccache makes CMake compile through ccache in the level commands (not in setup), with a
+          cache of its own saved as cache-save says. The setup must install ccache; without it the
+          job warns and compiles normally. Empty means no compiler cache.
+        type: string
+        default: ""
+      workflow-policy:
+        description: >-
+          Also check in the lint job that no release job of this repository uses a cache or another
+          job's files and that only the default branch saves caches (actions/workflow-policy).
+        type: boolean
+        default: false
       timeout-minutes:
         description: Timeout of each job.
         type: number
@@ -154,7 +206,7 @@ permissions: {}
 
 jobs:
   lint:
-    if: inputs.lint != '' || inputs.forbid-hosts != ''
+    if: inputs.lint != '' || inputs.forbid-hosts != '' || inputs.workflow-policy
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     # An image without a digest becomes a name that cannot be pulled, so the job fails at once.
@@ -215,6 +267,9 @@ jobs:
           hosts: ${{ inputs.forbid-hosts }}
           allow: ${{ inputs.forbid-hosts-allow }}
           title: ${{ inputs.name != '' && format('Forbidden hosts ({0})', inputs.name) || 'Forbidden hosts' }}
+      - name: Workflow policy
+        if: ${{ !cancelled() && inputs.workflow-policy }}
+        uses: $/actions/workflow-policy
 
   # With combine-levels, the job of the first level listed runs the others too. A job of its own for
   # that would be one more (skipped) check for every other caller, and so would a computed name: GitHub
@@ -270,6 +325,32 @@ jobs:
         env:
           SETUP: ${{ inputs.setup-unit != '' && inputs.setup-unit || inputs.setup }}
         run: bash -eo pipefail -c "$SETUP"
+      - name: Restore the cache
+        id: cache
+        if: inputs.cache-paths != ''
+        uses: $/actions/cache-restore
+        with:
+          name: ${{ inputs.cache-key }}
+          paths: ${{ inputs.cache-paths }}
+          key-files: ${{ inputs.cache-key-files }}
+          key-commands: ${{ inputs.cache-key-commands }}
+          working-directory: ${{ inputs.working-directory }}
+          container: ${{ inputs.container }}
+          suffix: ${{ inputs.cache-key-suffix }}
+          restore-prefix: ${{ inputs.cache-restore-prefix }}
+          save: ${{ inputs.cache-save }}
+      - name: Compiler cache
+        id: compiler
+        if: inputs.compiler-cache != ''
+        uses: $/actions/compiler-cache
+        with:
+          tool: ${{ inputs.compiler-cache }}
+          name: ${{ inputs.name }}
+          key-files: ${{ inputs.cache-key-files }}
+          key-commands: ${{ inputs.cache-key-commands }}
+          working-directory: ${{ inputs.working-directory }}
+          container: ${{ inputs.container }}
+          save: ${{ inputs.cache-save }}
       - name: Unit tests
         id: first
         uses: $/actions/test-level
@@ -304,6 +385,24 @@ jobs:
           command: ${{ inputs.integration }}
           expected: ${{ inputs.expected-integration }}
           isolate: "true"
+      - name: Compiler cache statistics
+        if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
+        run: ccache --show-stats --verbose
+      # Only after passing tests, and only where cache-save allows it.
+      - name: Save the cache
+        if: steps.cache.outputs.save == 'true'
+        uses: $/actions/cache-save
+        with:
+          key: ${{ steps.cache.outputs.key }}
+          paths: ${{ steps.cache.outputs.paths }}
+          ingredients: ${{ steps.cache.outputs.ingredients }}
+      - name: Save the compiler cache
+        if: steps.compiler.outputs.save == 'true'
+        uses: $/actions/cache-save
+        with:
+          key: ${{ steps.compiler.outputs.key }}
+          paths: ${{ steps.compiler.outputs.paths }}
+          ingredients: ${{ steps.compiler.outputs.ingredients }}
 
   component:
     if: >-
@@ -360,6 +459,32 @@ jobs:
         env:
           SETUP: ${{ inputs.setup-component != '' && inputs.setup-component || inputs.setup }}
         run: bash -eo pipefail -c "$SETUP"
+      - name: Restore the cache
+        id: cache
+        if: inputs.cache-paths != ''
+        uses: $/actions/cache-restore
+        with:
+          name: ${{ inputs.cache-key }}
+          paths: ${{ inputs.cache-paths }}
+          key-files: ${{ inputs.cache-key-files }}
+          key-commands: ${{ inputs.cache-key-commands }}
+          working-directory: ${{ inputs.working-directory }}
+          container: ${{ inputs.container }}
+          suffix: ${{ inputs.cache-key-suffix }}
+          restore-prefix: ${{ inputs.cache-restore-prefix }}
+          save: ${{ inputs.cache-save }}
+      - name: Compiler cache
+        id: compiler
+        if: inputs.compiler-cache != ''
+        uses: $/actions/compiler-cache
+        with:
+          tool: ${{ inputs.compiler-cache }}
+          name: ${{ inputs.name }}
+          key-files: ${{ inputs.cache-key-files }}
+          key-commands: ${{ inputs.cache-key-commands }}
+          working-directory: ${{ inputs.working-directory }}
+          container: ${{ inputs.container }}
+          save: ${{ inputs.cache-save }}
       - name: Component tests
         id: first
         uses: $/actions/test-level
@@ -383,6 +508,24 @@ jobs:
           command: ${{ inputs.integration }}
           expected: ${{ inputs.expected-integration }}
           isolate: "true"
+      - name: Compiler cache statistics
+        if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
+        run: ccache --show-stats --verbose
+      # Only after passing tests, and only where cache-save allows it.
+      - name: Save the cache
+        if: steps.cache.outputs.save == 'true'
+        uses: $/actions/cache-save
+        with:
+          key: ${{ steps.cache.outputs.key }}
+          paths: ${{ steps.cache.outputs.paths }}
+          ingredients: ${{ steps.cache.outputs.ingredients }}
+      - name: Save the compiler cache
+        if: steps.compiler.outputs.save == 'true'
+        uses: $/actions/cache-save
+        with:
+          key: ${{ steps.compiler.outputs.key }}
+          paths: ${{ steps.compiler.outputs.paths }}
+          ingredients: ${{ steps.compiler.outputs.ingredients }}
 
   integration:
     if: >-
@@ -434,6 +577,32 @@ jobs:
         env:
           SETUP: ${{ inputs.setup-integration != '' && inputs.setup-integration || inputs.setup }}
         run: bash -eo pipefail -c "$SETUP"
+      - name: Restore the cache
+        id: cache
+        if: inputs.cache-paths != ''
+        uses: $/actions/cache-restore
+        with:
+          name: ${{ inputs.cache-key }}
+          paths: ${{ inputs.cache-paths }}
+          key-files: ${{ inputs.cache-key-files }}
+          key-commands: ${{ inputs.cache-key-commands }}
+          working-directory: ${{ inputs.working-directory }}
+          container: ${{ inputs.container }}
+          suffix: ${{ inputs.cache-key-suffix }}
+          restore-prefix: ${{ inputs.cache-restore-prefix }}
+          save: ${{ inputs.cache-save }}
+      - name: Compiler cache
+        id: compiler
+        if: inputs.compiler-cache != ''
+        uses: $/actions/compiler-cache
+        with:
+          tool: ${{ inputs.compiler-cache }}
+          name: ${{ inputs.name }}
+          key-files: ${{ inputs.cache-key-files }}
+          key-commands: ${{ inputs.cache-key-commands }}
+          working-directory: ${{ inputs.working-directory }}
+          container: ${{ inputs.container }}
+          save: ${{ inputs.cache-save }}
       - name: Integration tests
         uses: $/actions/test-level
         with:
@@ -443,3 +612,21 @@ jobs:
           artifacts: ${{ inputs.artifacts }}
           command: ${{ inputs.integration }}
           expected: ${{ inputs.expected-integration }}
+      - name: Compiler cache statistics
+        if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
+        run: ccache --show-stats --verbose
+      # Only after passing tests, and only where cache-save allows it.
+      - name: Save the cache
+        if: steps.cache.outputs.save == 'true'
+        uses: $/actions/cache-save
+        with:
+          key: ${{ steps.cache.outputs.key }}
+          paths: ${{ steps.cache.outputs.paths }}
+          ingredients: ${{ steps.cache.outputs.ingredients }}
+      - name: Save the compiler cache
+        if: steps.compiler.outputs.save == 'true'
+        uses: $/actions/cache-save
+        with:
+          key: ${{ steps.compiler.outputs.key }}
+          paths: ${{ steps.compiler.outputs.paths }}
+          ingredients: ${{ steps.compiler.outputs.ingredients }}
