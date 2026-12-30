@@ -199,6 +199,44 @@ the levels it lists in one job, after one setup:
 Combining makes one longer job of several short ones: it saves runner time, but the report is later
 if the combined job becomes the slowest of the run.
 
+### Caches
+
+Nothing is cached unless a caller asks (`level-image`'s layers aside). Three inputs keep something
+between runs:
+
+| Input | Workflow | Keeps |
+| --- | --- | --- |
+| `cache-paths` with `cache-key` | cpp.yml | The directories you name: restored after the setup, saved after the tests. |
+| `compiler-cache: ccache` | cpp.yml | What ccache compiled in the level commands. The setup installs ccache; a build inside `setup` is not covered, because ccache is only there afterwards. |
+| `pip-cache` with `pip-cache-paths` | python.yml | What pip downloaded. |
+
+```yaml
+      setup: dnf -y install gcc-c++ cmake ninja-build ccache
+      compiler-cache: ccache
+      cache-paths: test-data
+      cache-key: test-data
+      cache-key-files: ci/fetch-test-data.sh
+      cache-key-commands: rpm -q qt6-qtbase-devel
+```
+
+- **Exact keys.** The key is `<cache-key>-<hash>-<cache-key-suffix>`. The hash covers the runner's
+  system and architecture, the container image, the content of `cache-key-files` and the output of
+  `cache-key-commands`; the job summary lists them. They are stored with the content, and restored
+  content made from anything else is deleted, after which the job goes on as without a cache.
+  `cache-restore-prefix` also accepts an entry with another suffix, never one with another hash.
+- **Only the default branch saves**: its pushes, schedules and manual runs. Every branch can restore
+  what it saved, so a pull request must not be able to write it, and doesn't. `cache-save: never`
+  turns saving off; `always` is for testing the cache itself.
+- **Only passing jobs save**, and never test results, coverage, credentials, signing material or
+  virtual environments: a path or file with such a name is refused. This goes by name, so don't put
+  a secret in a cached directory under another one.
+- **Releases use none of it.** There is no such input on any job that builds what is released, and a
+  hand-written one must not add a cache. `workflow-policy: true` (cpp.yml, python.yml) or the
+  [workflow-policy](#workflow-policy) action checks that.
+
+GitHub keeps 10 GB per repository and drops entries unused for 7 days. To make a bad entry
+unreachable, change `cache-key`.
+
 ### The report job
 
 A job in a reusable workflow can't `need` a job of its caller, so the report and gate live in the
@@ -786,6 +824,9 @@ Caller permissions: `contents: read`.
 | `artifacts` | `""` | Paths or globs, relative to `working-directory`, each level job uploads as `files-<id>` when its tests end, also on failure. Empty: nothing. |
 | `combine-levels` | `""` | Two or more of `lint unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
 | `runs-on` | `ubuntu-latest` | Runner label of the lint and level jobs, such as `ubuntu-24.04-arm`. |
+| `pip-cache` | `false` | Keep pip's downloads in a cache only the default branch saves (see [Caches](#caches)). Needs `pip-cache-paths`. |
+| `pip-cache-paths` | `""` | Newline list of globs, relative to the workspace, of the lock or requirements files: the cache's key. |
+| `workflow-policy` | `false` | Also run [workflow-policy](#workflow-policy) in the lint job. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 Output: `test-levels`, the levels the call runs, comma separated (such as `unit,,integration`). The
@@ -856,6 +897,13 @@ dependencies. Caller permissions: `contents: read`.
 | `combine-levels` | `""` | Two or more of `unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
 | `setup-combined` | `""` | Replaces `setup` in the job of `combine-levels` when not empty; the `setup-<level>` inputs are not used there. |
 | `runs-on` | `ubuntu-latest` | Runner label of every job, such as `ubuntu-24.04-arm`. |
+| `cache-paths` | `""` | Newline list of directories or files, relative to the workspace or starting with `$RUNNER_TEMP/`, each level job keeps between runs (see [Caches](#caches)). The first is a directory. Empty: no cache. |
+| `cache-key`, `cache-key-suffix` | `""` | First and last part of its key. `cache-key` is needed with `cache-paths`. |
+| `cache-key-files`, `cache-key-commands` | `""` | Newline lists of globs whose content, and of commands whose output, is part of the key (also of `compiler-cache`'s). A glob without a file and a failing command are errors. |
+| `cache-restore-prefix` | `false` | Also restore the newest entry that differs in `cache-key-suffix` only. |
+| `cache-save` | `default-branch` | Who saves: `default-branch`, `never` or `always`. |
+| `compiler-cache` | `""` | `ccache`: CMake compiles through ccache in the level commands. Empty: no compiler cache. |
+| `workflow-policy` | `false` | Also run [workflow-policy](#workflow-policy) in the lint job. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 ```yaml
@@ -981,6 +1029,33 @@ The log also names the runner's processors and memory.
 Checks the `combine-levels` input for the language workflows: inputs `levels`, `allowed` and
 `configured` (the names whose command is not empty), all required.
 
+### cache-key, cache-restore, cache-save, compiler-cache
+
+What the [cache inputs](#caches) run, for hand-written test jobs. `cache-restore` computes the key
+(`cache-key` does only that), restores the entry and checks it; its outputs `key`, `paths` and
+`ingredients` go to `cache-save` after the work, when its output `save` is `"true"`. `compiler-cache`
+sets ccache up and has the same outputs.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `name`, `paths` | required (`compiler-cache`: only `name`, optional) | As `cache-key` and `cache-paths` of cpp.yml. |
+| `key-files`, `key-commands`, `suffix`, `restore-prefix`, `save` | as in cpp.yml | As the `cache-` inputs of cpp.yml. `compiler-cache` has no `suffix` and `restore-prefix`: it uses the commit and always takes the newest entry. |
+| `working-directory`, `container` | `.`, `""` | Directory the commands run in; image of the job, part of the key. |
+
+### workflow-policy
+
+Fails when a workflow of the repository breaks a rule that keeps [caches](#caches) out of releases.
+Needs a checkout and `python3`. Input `directory` (default `.github/workflows`).
+
+- A release job uses no cache, no compiler cache and no artifact that is not a release job's own.
+  Release jobs are `build`, `package`, `publish`, any job that uploads `release-*`, and the jobs of
+  the repository's workflows that these call.
+- No `actions/cache` and no `cache:` of a setup action, which save on every ref; `actions/cache/save`
+  only with an `if:` on the default branch; no `cache-save: always`.
+- No `pull_request_target` and no `workflow_run` trigger.
+
+It reads the files as text and knows the usual block layout; a job it cannot read fails.
+
 ### level-image
 
 Builds a Docker image with a GitHub Actions layer cache and loads it into the runner's docker
@@ -1073,7 +1148,7 @@ installs `apt-packages`; the others run it first.
 | Action | Inputs (defaults) | Does |
 | --- | --- | --- |
 | `job-env` | `env`, `apt-packages` | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages. |
-| `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source` | Sets up Python and runs `install`; with `coverage-source`, installs pytest-cov when missing (pinned in `requirements-cov.txt`) and outputs `cov-args` (`--cov=<path>` per path). |
+| `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source`, `pip-cache` (`false`), `pip-cache-paths` | Sets up Python and runs `install`, with pip's downloads [cached](#caches) if asked; with `coverage-source`, installs pytest-cov when missing (pinned in `requirements-cov.txt`) and outputs `cov-args` (`--cov=<path>` per path). |
 | `node-setup` | `node-version` (`24`), `apt-packages`, `env`, `install` (`npm ci`), `working-directory` (`.`) | Sets up Node.js (no package cache) and runs `install`. |
 | `gradle-setup` | `java-version` (`21`), `android-sdk-packages`, `apt-packages`, `env` | Sets up Temurin, the Android SDK when packages are given, and Gradle with a cache written only on the default branch. |
 
@@ -1158,7 +1233,9 @@ level, so its report has exactly one test and one coverage artifact, and checks 
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
 against `readelf` and `nm` on the runner's libraries. `selftest-part2.yml` runs on pull requests: the
 C++ and Python examples with `combine-levels`, where one level looks for what the other left behind,
-and a level after a failed one. `tests/test_workflow_inputs.py` compares every input, job and step
+and a level after a failed one. `selftest-cache.yml` runs on pull requests: caches saved and restored
+under names of that run only, a compiler cache whose second build must be all hits, and what must be
+refused. `tests/test_workflow_inputs.py` compares every input, job and step
 with those of v1.6.1, because callers follow `latest`: extend its snapshot, never change it to fit.
 `codeql-self.yml` runs CodeQL on this repository through its own `codeql.yml`.
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.

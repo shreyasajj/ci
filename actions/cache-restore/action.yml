@@ -1,0 +1,88 @@
+name: Restore a cache
+description: >-
+  Restore an Actions cache entry by its exact key, and drop it when it was not made from the same
+  ingredients. Pass the outputs to actions/cache-save after the work.
+inputs:
+  name:
+    description: First part of the key (letters, digits, ".", "_" and "-").
+    required: true
+  paths:
+    description: >-
+      Newline list of files or directories to cache, relative to the workspace or starting with
+      $RUNNER_TEMP/. The first must be a directory; the key's ingredients are kept in it.
+    required: true
+  key-files:
+    description: >-
+      Newline list of globs, relative to the workspace, of files whose content is part of the key.
+      A glob that matches nothing fails.
+    default: ""
+  key-commands:
+    description: Newline list of commands whose output is part of the key. One that fails, fails the step.
+    default: ""
+  working-directory:
+    description: Directory the commands run in, relative to the workspace.
+    default: "."
+  container:
+    description: Image the job runs in, part of the key. Empty means the runner itself.
+    default: ""
+  suffix:
+    description: Last part of the key, such as a commit. It is not among the ingredients.
+    default: ""
+  restore-prefix:
+    description: '"true" also restores the newest entry that differs in the suffix only.'
+    default: "false"
+  save:
+    description: >-
+      Who may save: default-branch (only pushes, schedules and manual runs of the default branch),
+      never or always.
+    default: default-branch
+outputs:
+  hit:
+    description: '"exact", "prefix" (only the suffix differs) or "none".'
+    value: >-
+      ${{ steps.check.outputs.kept != 'true' && 'none'
+      || steps.restore.outputs.cache-hit == 'true' && 'exact' || 'prefix' }}
+  save:
+    description: '"true" when this run may save the entry and it does not exist yet.'
+    value: ${{ steps.key.outputs.save == 'true' && steps.restore.outputs.cache-hit != 'true' }}
+  key:
+    description: The full key.
+    value: ${{ steps.key.outputs.key }}
+  paths:
+    description: The absolute paths.
+    value: ${{ steps.key.outputs.paths }}
+  ingredients:
+    description: What the key's hash covers, as JSON.
+    value: ${{ steps.key.outputs.ingredients }}
+runs:
+  using: composite
+  steps:
+    - name: Compute the key
+      id: key
+      uses: $/actions/cache-key
+      with:
+        name: ${{ inputs.name }}
+        paths: ${{ inputs.paths }}
+        key-files: ${{ inputs.key-files }}
+        key-commands: ${{ inputs.key-commands }}
+        working-directory: ${{ inputs.working-directory }}
+        container: ${{ inputs.container }}
+        suffix: ${{ inputs.suffix }}
+        restore-prefix: ${{ inputs.restore-prefix }}
+        save: ${{ inputs.save }}
+    - name: Restore
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.restore-keys }}
+    - name: Check the restored content
+      id: check
+      if: steps.restore.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        PATHS: ${{ steps.key.outputs.paths }}
+        INGREDIENTS: ${{ steps.key.outputs.ingredients }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/cache_key.py" check --paths="$PATHS" --ingredients="$INGREDIENTS"

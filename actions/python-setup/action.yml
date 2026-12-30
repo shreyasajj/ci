@@ -23,6 +23,15 @@ inputs:
       Space or newline separated paths coverage is measured over. Empty means no coverage
       setup.
     default: ""
+  pip-cache:
+    description: >-
+      "true" keeps pip's downloads in a cache with the key of pip-cache-paths. Only the default
+      branch's pushes, schedules and manual runs save it. (The cache input of actions/setup-python is
+      saved by every run, on every ref.) Not for a job whose files are released.
+    default: "false"
+  pip-cache-paths:
+    description: Newline list of globs, relative to the workspace, of the files that decide what pip downloads.
+    default: ""
 outputs:
   cov-args:
     description: One --cov=<path> per coverage-source path, shell quoted.
@@ -40,6 +49,29 @@ runs:
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: ${{ inputs.python-version }}
+
+    - name: Point pip at its cache
+      if: inputs.pip-cache == 'true'
+      shell: bash
+      env:
+        FILES: ${{ inputs.pip-cache-paths }}
+      run: |
+        if [ -z "$FILES" ]; then
+          echo "::error::pip-cache needs pip-cache-paths, the files that decide what pip downloads"
+          exit 1
+        fi
+        mkdir -p "$RUNNER_TEMP/pip-cache"
+        python3 "$GITHUB_ACTION_PATH/../../scripts/env_lines.py" --lines "PIP_CACHE_DIR=$RUNNER_TEMP/pip-cache"
+
+    - name: Restore pip's cache
+      id: pip
+      if: inputs.pip-cache == 'true'
+      uses: $/actions/cache-restore
+      with:
+        name: pip
+        paths: $RUNNER_TEMP/pip-cache
+        key-files: ${{ inputs.pip-cache-paths }}
+        key-commands: python -VV
 
     - name: Install
       if: inputs.install != ''
@@ -90,3 +122,11 @@ runs:
           args+=("$(printf -- '--cov=%q' "$path")")
         done
         echo "args=${args[*]}" >> "$GITHUB_OUTPUT"
+
+    - name: Save pip's cache
+      if: steps.pip.outputs.save == 'true'
+      uses: $/actions/cache-save
+      with:
+        key: ${{ steps.pip.outputs.key }}
+        paths: ${{ steps.pip.outputs.paths }}
+        ingredients: ${{ steps.pip.outputs.ingredients }}
