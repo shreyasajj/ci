@@ -1182,15 +1182,15 @@ checks that it is not in a container). `selftest-level-extras.yml` runs on pull 
 builds `examples/image` twice in a fresh cache scope on two runners and checks the second got the
 first one's layer, calls node.yml with every image input and `artifacts` and once without them,
 keeps files from a level that fails on purpose, and checks exactly the expected `files-*`
-artifacts exist. `selftest-single.yml` runs on pull requests with only the Python example's unit
+artifacts exist. `selftest-results.yml` runs on pull requests: files passed from one call to the
+next, and reports that must pass or fail for `required-results`. `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
 against `readelf` and `nm` on the runner's libraries. `selftest-part2.yml` runs on pull requests: the
 C++ and Python examples with `combine-levels`, where one level looks for what the other left behind,
-and a level after a failed one. `selftest-results.yml` runs on pull requests: files passed from one
-call to the next, and reports that must pass or fail for `required-results`. `tests/test_workflow_inputs.py` compares every input, job and step
+and a level after a failed one. `tests/test_workflow_inputs.py` compares every input, job and step
 with those of v1.6.1, because callers follow `latest`: extend its snapshot, never change it to fit.
 `codeql-self.yml` runs CodeQL on this repository through its own `codeql.yml`.
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.
