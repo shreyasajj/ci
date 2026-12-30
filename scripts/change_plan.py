@@ -198,8 +198,10 @@ def make_plan(
     paths: list[str] | None,
     mode: str = "auto",
     force: Sequence[str] = (),
+    doubt: str = "",
 ) -> Plan:
-    """The platforms for the changed paths; None when they are not known."""
+    """The platforms for the changed paths; None when they are not known. In the mode auto, a doubt about
+    the rules themselves plans the whole tier."""
     capabilities = list(rules.capabilities.values())
     everything = tuple(
         dict.fromkeys(
@@ -217,6 +219,8 @@ def make_plan(
     selected: dict[str, set[str]] = {}
     reasons: dict[str, list[str]] = {}
     expanded = "" if mode == "none" else _expanded(rules, paths, mode, classes)
+    if doubt and mode == "auto":
+        expanded = f"expanded: {doubt}"
     if expanded:
         selected = {name: set(everything) for name in rules.tier}
         reasons = {name: [expanded] for name in rules.tier}
@@ -297,10 +301,11 @@ def render(plan: Plan, rules: Rules) -> str:
         out.append("No platform leg is needed.")
     if plan.paths:
         wanted = {entry.name: entry.capabilities for entry in rules.classes}
+        legs = {leg.target.id for leg in plan.legs}
         rows = []
         for path, classes in plan.paths.items():
             names = list(dict.fromkeys(name for entry in classes for name in wanted.get(entry, ())))
-            chosen = {need.target for name in names for need in rules.capabilities[name].needs}
+            chosen = {need.target for name in names for need in rules.capabilities[name].needs} & legs
             places = "all" if plan.expanded else ", ".join(name for name in rules.tier if name in chosen)
             rows.append(
                 f"| {cell(path)} | {', '.join(classes)} | {', '.join(names) or DASH} | {places or DASH} |"
@@ -335,8 +340,8 @@ def main(argv: list[str] | None = None) -> int:
             raise RulesError(f"no class has {', '.join(missing[:20])} ({len(missing)} tracked files)")
         # Whatever class the rules give themselves: a change of them is judged by none of them.
         changed = not own or bool({args.rules, args.targets} & set(paths or ()))
-        mode = "expand" if changed and args.mode == "auto" else args.mode
-        plan = make_plan(rules, targets, paths, mode, args.force.split())
+        doubt = "the rules or the platform matrix changed" if changed else ""
+        plan = make_plan(rules, targets, paths, args.mode, args.force.split(), doubt)
         values = outputs(plan.legs, args.result_name)
     except (*UNREADABLE, RulesError, TargetError) as error:
         print(f"::error::change-plan: {escape_data(str(error))}", file=sys.stderr)

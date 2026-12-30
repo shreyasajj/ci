@@ -303,6 +303,21 @@ def test_command_expands(repository, change):
     assert (status, planned(found)) == (0, TIER)
 
 
+def test_the_summary_says_that_the_rules_changed(repository):
+    base = git(repository, "rev-parse", "HEAD")
+    commit(repository, {RULES_PATH: RULES_TEXT + "\n"})
+    _, found = run(repository, base)
+    reason = "expanded: the rules or the platform matrix changed"
+    assert found["expanded"] == found["matrix"]["include"][0]["reason"] == reason
+
+
+def test_the_summary_without_a_plan_names_no_platform(repository):
+    base = git(repository, "rev-parse", "HEAD")
+    commit(repository, {"get.sh": "y"})
+    run(repository, base, "--mode", "none")
+    assert "| get.sh | fetch | integrity | – |" in (repository.parent / "GITHUB_STEP_SUMMARY").read_text()
+
+
 @pytest.mark.parametrize("base", ["", "0" * 40, "1" * 40, "--output=x"])
 def test_command_without_a_base(repository, base, capsys):
     status, found = run(repository, base)
