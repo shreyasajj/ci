@@ -1,7 +1,8 @@
 name: Workflow policy
 description: >-
-  Fail when a repository's workflows let a release depend on a cache or on another job's files, or
-  let a run other than the default branch's own write a cache.
+  Fail when a repository's workflows let the required report be skipped, miss tests or a failure, let
+  a release depend on a cache or on another job's files, or let a run other than the default branch's
+  own write a cache.
 inputs:
   directory:
     description: Directory of the workflows, relative to the workspace.

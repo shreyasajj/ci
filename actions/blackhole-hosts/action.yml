@@ -1,0 +1,16 @@
+name: Blackhole hosts
+description: >-
+  Make hosts unreachable for the rest of the job, to show in an outage drill that it works without
+  them. Refused unless the run is manual or scheduled. Needs only sh, and root or sudo.
+inputs:
+  hosts:
+    description: Newline list of full host names. Subdomains are other hosts.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Add the hosts
+      shell: sh
+      env:
+        HOSTS: ${{ inputs.hosts }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/blackhole_hosts.sh" "$GITHUB_EVENT_NAME" "$HOSTS"

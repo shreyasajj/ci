@@ -852,6 +852,7 @@ Caller permissions: `contents: read`.
 | `artifacts` | `""` | Paths or globs, relative to `working-directory`, each level job uploads as `files-<id>` when its tests end, also on failure. Empty: nothing. |
 | `download-artifacts` | `""` | Newline list of names (`*` and `?` allowed) of artifacts of this run each level job downloads before its setup, merged into `$CI_INPUTS_DIR` (see [Passing files to a level](#passing-files-to-a-level)). Empty: none. |
 | `combine-levels` | `""` | Two or more of `lint unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
+| `blackhole-hosts` | `""` | Newline list of full host names the lint and level jobs cannot reach, for an outage drill (see [blackhole-hosts](#blackhole-hosts)). Refused unless the run is manual or scheduled. Empty: none. |
 | `runs-on` | `ubuntu-latest` | Runner label of the lint and level jobs, such as `ubuntu-24.04-arm`. |
 | `pip-cache` | `false` | Keep pip's downloads in a cache only the default branch saves (see [Caches](#caches)). Needs `pip-cache-paths`. |
 | `pip-cache-paths` | `""` | Newline list of globs, relative to the workspace, of the lock or requirements files: the cache's key. |
@@ -926,6 +927,7 @@ dependencies. Caller permissions: `contents: read`.
 | `download-artifacts` | `""` | Newline list of names (`*` and `?` allowed) of artifacts of this run each level job downloads before its setup, merged into `$CI_INPUTS_DIR` (see [Passing files to a level](#passing-files-to-a-level)). Empty: none. |
 | `combine-levels` | `""` | Two or more of `unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
 | `setup-combined` | `""` | Replaces `setup` in the job of `combine-levels` when not empty; the `setup-<level>` inputs are not used there. |
+| `blackhole-hosts` | `""` | Newline list of full host names the lint and level jobs cannot reach, for an outage drill (see [blackhole-hosts](#blackhole-hosts)). Refused unless the run is manual or scheduled. Empty: none. |
 | `runs-on` | `ubuntu-latest` | Runner label of every job, such as `ubuntu-24.04-arm`. |
 | `cache-paths` | `""` | Newline list of directories or files, relative to the workspace or starting with `$RUNNER_TEMP/`, each level job keeps between runs (see [Caches](#caches)). The first is a directory. Empty: no cache. |
 | `cache-key`, `cache-key-suffix` | `""` | First and last part of its key. `cache-key` is needed with `cache-paths`. |
@@ -1075,9 +1077,23 @@ sets ccache up and has the same outputs.
 
 ### workflow-policy
 
-Fails when a workflow of the repository breaks a rule that keeps [caches](#caches) out of releases.
-Needs a checkout and `python3`. Input `directory` (default `.github/workflows`).
+Fails when a workflow of the repository breaks one of these rules. Needs a checkout and `python3`.
+Input `directory` (default `.github/workflows`).
 
+The required report:
+
+- A workflow with a job `report` has no `paths` or `paths-ignore` on `push` or `pull_request`: when it
+  doesn't start, the required check never comes.
+- `report` has `if: always()` and nothing else, and needs every job of its file that runs tests (a call
+  of a language workflow, or a job with `test-level`, also in a workflow of the repository it calls).
+  Jobs after the report are left out.
+- No job the report needs, directly or through others, has `continue-on-error` or `|| true`. For a
+  step that may fail, say what happens then: `if ! command; then echo "…"; fi`.
+
+Releases and [caches](#caches):
+
+- `release-*` artifacts are uploaded by the job `build` only, or by a workflow of the repository that
+  only `build` calls.
 - A release job uses no cache, no compiler cache and no artifact that is not a release job's own.
   Release jobs are `build`, `package`, `publish`, any job that uploads `release-*`, and the jobs of
   the repository's workflows that these call.
@@ -1085,7 +1101,16 @@ Needs a checkout and `python3`. Input `directory` (default `.github/workflows`).
   only with an `if:` on the default branch; no `cache-save: always`.
 - No `pull_request_target` and no `workflow_run` trigger.
 
-It reads the files as text and knows the usual block layout; a job it cannot read fails.
+It reads the files as text and knows the usual block layout; a job it cannot read fails. It doesn't
+look into scripts.
+
+### blackhole-hosts
+
+What the `blackhole-hosts` input of cpp.yml and python.yml runs, for hand-written jobs: points hosts at
+an address nothing answers on for the rest of the job, to show in an outage drill that it works without
+them. Input `hosts`: newline list of full names; subdomains are other hosts, because a hosts file has no
+wildcards. Refused unless the run is manual or scheduled. Needs only `sh`, and root or `sudo`.
+Containers a test starts itself with `docker run` still reach the hosts.
 
 ### level-image
 
@@ -1263,11 +1288,13 @@ level, so its report has exactly one test and one coverage artifact, and checks 
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
-against `readelf` and `nm` on the runner's libraries. `selftest-part2.yml` runs on pull requests: the
+against `readelf` and `nm` on the runner's libraries, and `workflow-policy` on this repository, where
+two selftests break a rule on purpose. Started by hand, it also checks that `blackhole-hosts` cuts a
+host off; a pull request must refuse it. `selftest-part2.yml` runs on pull requests: the
 C++ and Python examples with `combine-levels`, where one level looks for what the other left behind,
 and a level after a failed one. `selftest-cache.yml` runs on pull requests: caches saved and restored
 under names of that run only, a compiler cache whose second build must be all hits, and what must be
 refused. `tests/test_workflow_inputs.py` compares every input, job and step
-with those of v1.6.1, because callers follow `latest`: extend its snapshot, never change it to fit.
+with those of v1.9.0, because callers follow `latest`: extend its snapshot, never change it to fit.
 `codeql-self.yml` runs CodeQL on this repository through its own `codeql.yml`.
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.
