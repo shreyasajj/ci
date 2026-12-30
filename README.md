@@ -180,8 +180,9 @@ the levels it lists in one job, after one setup:
       setup-combined: sh ci/setup.sh test  # cpp.yml only; without it, setup
 ```
 
-- The job is named after its levels (`ci / unit+component`). The levels not listed keep theirs, and
-  without the input nothing changes. `timeout-minutes` is for the whole job.
+- The job, and so the check, is that of the first of them: `ci / unit` above, and there is no
+  `ci / component`. The levels not listed keep their own, and without the input nothing changes.
+  `timeout-minutes` is for the whole job.
 - They run in the order lint, unit, component, integration. One that fails fails the job, but the
   next ones still run and upload. A failed setup skips them all.
 - The artifacts keep their names (`ci-tests-<level>-<id>`), so the report and its gates don't change.

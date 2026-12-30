@@ -116,9 +116,8 @@ on:
           Jobs to run as one, with one setup: two or more of lint, unit, component and
           integration, separated by spaces. The job of the first of them runs them in that order,
           each test level isolated from the others (test-level's isolate) and with its own
-          artifacts, and is named after them all, such as lint+unit. One that fails does not stop
-          the next one. The others keep their own job. timeout-minutes is for the whole job.
-          Empty means one job each.
+          artifacts, and keeps its name. One that fails does not stop the next one. The others keep
+          their own job. timeout-minutes is for the whole job. Empty means one job each.
         type: string
         default: ""
       runs-on:
@@ -144,10 +143,10 @@ env:
   RUFF_VERSION: "0.17.6"
 
 jobs:
-  # With combine-levels, the job of the first level listed runs the others too and is named after
-  # them all. A job of its own for that would be one more (skipped) check for every other caller.
+  # With combine-levels, the job of the first level listed runs the others too. A job of its own for
+  # that would be one more (skipped) check for every other caller, and so would a computed name: GitHub
+  # shows the expression itself as the name of a skipped job.
   lint:
-    name: lint${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') && '+unit' || '' }}${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && '+component' || '' }}${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
     if: inputs.lint != '' || inputs.forbid-hosts != '' || contains(format(' {0} ', inputs.combine-levels), ' lint ')
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -264,7 +263,6 @@ jobs:
             ${{ inputs.integration }}
 
   unit:
-    name: unit${{ !contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && '+component' || '' }}${{ !contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
     if: >-
       contains(format(' {0} ', inputs.combine-levels), ' unit ')
       && !contains(format(' {0} ', inputs.combine-levels), ' lint ')
@@ -358,7 +356,6 @@ jobs:
             ${{ inputs.integration }}
 
   component:
-    name: component${{ !contains(format(' {0} ', inputs.combine-levels), ' lint ') && !contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
     if: >-
       contains(format(' {0} ', inputs.combine-levels), ' component ')
       && !contains(format(' {0} ', inputs.combine-levels), ' lint ')

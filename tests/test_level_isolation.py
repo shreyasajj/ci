@@ -117,6 +117,13 @@ def test_main_reports_a_signal_and_a_missing_directory(tmp_path, capfd):
     assert "::error::working-directory is not usable" in capfd.readouterr().out
 
 
+def test_reap_collects_every_ended_child(monkeypatch):
+    ended = [(51, 0), (52, 9), (0, 0)]
+    monkeypatch.setattr(level_isolation.os, "waitpid", lambda *_: ended.pop(0))
+    level_isolation.reap()
+    assert ended == []
+
+
 def test_stop_without_processes(capsys):
     level_isolation.stop("unit", 10**9)
     assert capsys.readouterr().out == ""

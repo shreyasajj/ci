@@ -817,5 +817,32 @@
     "Scan the history"
    ]
   }
+ },
+ "job-names": {
+  ".github/workflows/codeql-fix-prs.yml": {
+   "fix-prs": "CodeQL fix PRs"
+  },
+  ".github/workflows/codeql.yml": {
+   "analyze": "CodeQL (${{ matrix.language }})"
+  },
+  ".github/workflows/cpp.yml": {},
+  ".github/workflows/dependabot-automerge.yml": {
+   "automerge": "Auto-merge"
+  },
+  ".github/workflows/gradle.yml": {},
+  ".github/workflows/next-version.yml": {
+   "version": "Next version"
+  },
+  ".github/workflows/node.yml": {},
+  ".github/workflows/publish.yml": {
+   "publish": "Publish release"
+  },
+  ".github/workflows/python.yml": {},
+  ".github/workflows/report.yml": {
+   "report": "CI passed"
+  },
+  ".github/workflows/secret-scan.yml": {
+   "gitleaks": "Secret scan"
+  }
  }
 }

@@ -122,9 +122,9 @@ on:
           Test levels that share one job, and so one setup and one build: two or more of unit,
           component and integration, separated by spaces. The job of the first of them runs them
           in that order, each isolated from the others (test-level's isolate) and with its own
-          artifacts, and is named after them all, such as unit+component. A level that fails does
-          not stop the next one. The levels not listed keep their own job. timeout-minutes is for
-          the whole job. Empty means one job per level.
+          artifacts, and keeps its name. A level that fails does not stop the next one. The levels
+          not listed keep their own job. timeout-minutes is for the whole job. Empty means one job
+          per level.
         type: string
         default: ""
       setup-combined:
@@ -216,10 +216,10 @@ jobs:
           allow: ${{ inputs.forbid-hosts-allow }}
           title: ${{ inputs.name != '' && format('Forbidden hosts ({0})', inputs.name) || 'Forbidden hosts' }}
 
-  # With combine-levels, the job of the first level listed runs the others too and is named after
-  # them all. A job of its own for that would be one more (skipped) check for every other caller.
+  # With combine-levels, the job of the first level listed runs the others too. A job of its own for
+  # that would be one more (skipped) check for every other caller, and so would a computed name: GitHub
+  # shows the expression itself as the name of a skipped job.
   unit:
-    name: unit${{ contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && '+component' || '' }}${{ contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
     if: inputs.unit != '' || contains(format(' {0} ', inputs.combine-levels), ' unit ')
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -306,7 +306,6 @@ jobs:
           isolate: "true"
 
   component:
-    name: component${{ !contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
     if: >-
       contains(format(' {0} ', inputs.combine-levels), ' component ')
       && !contains(format(' {0} ', inputs.combine-levels), ' unit ')

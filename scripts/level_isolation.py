@@ -91,9 +91,17 @@ def leftovers(session: int, ancestor: int, proc: Path = Path("/proc")) -> dict[i
     return {pid: names[pid] for pid in sorted(found) if pid in names}
 
 
+def reap() -> None:
+    """Collect the ended children, so that a container without an init keeps no zombies."""
+    with contextlib.suppress(ChildProcessError):
+        while os.waitpid(-1, os.WNOHANG)[0]:
+            pass
+
+
 def stop(level: str, session: int) -> None:
     """Stop what the level left running, and name it in a warning."""
     left = leftovers(session, os.getpid())
+    reap()
     if not left:
         return
     listed = ", ".join(f"{' '.join(name.split())} ({pid})" for pid, name in left.items())
@@ -105,6 +113,7 @@ def stop(level: str, session: int) -> None:
         end = time.monotonic() + GRACE
         while (left := leftovers(session, os.getpid())) and time.monotonic() < end:
             time.sleep(0.1)
+        reap()
         if not left:
             return
 

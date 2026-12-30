@@ -63,3 +63,10 @@ def jobs(path: Path) -> dict[str, list[str]]:
         ]
         for job in entries(section, 2)
     }
+
+
+def job_names(path: Path) -> dict[str, str]:
+    """The `name:` of each job that has one; a job without one is shown by its id."""
+    section = body(path.read_text(encoding="utf-8").splitlines(), 0, "jobs")
+    fields = {job: entries(body(section, 2, job), 4) for job in entries(section, 2)}
+    return {job: found["name"][0] for job, found in fields.items() if "name" in found}

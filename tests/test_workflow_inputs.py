@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
-from workflow_files import ROOT, inputs, jobs
+from workflow_files import ROOT, inputs, job_names, jobs
 
 SNAPSHOT = json.loads((Path(__file__).parent / "fixtures/workflow_inputs/v1.6.1.json").read_text("utf-8"))
 
@@ -24,6 +24,7 @@ def test_jobs_and_steps_stay_in_order(path):
     now = jobs(ROOT / path)
     then = SNAPSHOT["jobs"][path]
     assert list(now) == list(then)  # a new job would be a new (skipped) check in every caller
+    assert job_names(ROOT / path) == SNAPSHOT["job-names"][path]  # the names of the checks
     for job, steps in then.items():
         remaining = iter(now[job])
         assert [step for step in steps if step not in remaining] == [], job
