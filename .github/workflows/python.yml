@@ -111,6 +111,20 @@ on:
           The report does not read them. Empty means nothing is uploaded.
         type: string
         default: ""
+      combine-levels:
+        description: >-
+          Jobs to run as one, with one setup: two or more of lint, unit, component and
+          integration, separated by spaces. The job of the first of them runs them in that order,
+          each test level isolated from the others (test-level's isolate) and with its own
+          artifacts, and is named after them all, such as lint+unit. One that fails does not stop
+          the next one. The others keep their own job. timeout-minutes is for the whole job.
+          Empty means one job each.
+        type: string
+        default: ""
+      runs-on:
+        description: Runner label of the lint and level jobs, such as ubuntu-24.04-arm.
+        type: string
+        default: ubuntu-latest
       timeout-minutes:
         description: Timeout of each job.
         type: number
@@ -130,9 +144,12 @@ env:
   RUFF_VERSION: "0.17.6"
 
 jobs:
+  # With combine-levels, the job of the first level listed runs the others too and is named after
+  # them all. A job of its own for that would be one more (skipped) check for every other caller.
   lint:
-    if: inputs.lint != '' || inputs.forbid-hosts != ''
-    runs-on: ubuntu-latest
+    name: lint${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') && '+unit' || '' }}${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && '+component' || '' }}${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
+    if: inputs.lint != '' || inputs.forbid-hosts != '' || contains(format(' {0} ', inputs.combine-levels), ' lint ')
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
@@ -140,6 +157,17 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Check combine-levels
+        if: inputs.combine-levels != ''
+        uses: $/actions/combine-levels
+        with:
+          levels: ${{ inputs.combine-levels }}
+          allowed: lint unit component integration
+          configured: >-
+            ${{ inputs.lint != '' && 'lint' || '' }}
+            ${{ inputs.unit != '' && 'unit' || '' }}
+            ${{ inputs.component != '' && 'component' || '' }}
+            ${{ inputs.integration != '' && 'integration' || '' }}
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,6 +182,7 @@ jobs:
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
+          coverage-source: ${{ contains(format(' {0} ', inputs.combine-levels), ' lint ') && inputs.source || '' }}
       - name: Install ruff
         if: inputs.lint != ''
         env:
@@ -163,6 +192,7 @@ jobs:
             python -m pip install "ruff==$RUFF_VERSION"
           fi
       - name: Lint
+        id: first
         if: inputs.lint != ''
         uses: $/actions/run-checks
         with:
@@ -177,10 +207,70 @@ jobs:
           hosts: ${{ inputs.forbid-hosts }}
           allow: ${{ inputs.forbid-hosts-allow }}
           title: ${{ inputs.name != '' && format('Forbidden hosts ({0})', inputs.name) || 'Forbidden hosts' }}
+      # The combined levels, also after failed checks or a failed level (their results count too), but
+      # not when the setup failed.
+      - name: Build the image
+        id: image
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && contains(format(' {0} ', inputs.combine-levels), ' lint ') && inputs.image-context != '' }}
+        uses: $/actions/level-image
+        with:
+          context: ${{ inputs.image-context }}
+          file: ${{ inputs.image-file }}
+          tag: ${{ inputs.image-tag }}
+          target: ${{ inputs.image-target }}
+          build-args: ${{ inputs.image-build-args }}
+          working-directory: ${{ inputs.working-directory }}
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && steps.image.outcome != 'failure' && contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') }}
+        uses: $/actions/test-level
+        with:
+          level: unit
+          id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
+          working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
+          isolate: "true"
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.setup.outputs.cov-args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.unit }}
+      - name: Component tests
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && steps.image.outcome != 'failure' && contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' component ') }}
+        uses: $/actions/test-level
+        with:
+          level: component
+          id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
+          working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
+          isolate: "true"
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.setup.outputs.cov-args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.component }}
+      - name: Integration tests
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && steps.image.outcome != 'failure' && contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') }}
+        uses: $/actions/test-level
+        with:
+          level: integration
+          id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
+          working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
+          isolate: "true"
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.setup.outputs.cov-args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.integration }}
 
   unit:
-    if: inputs.unit != ''
-    runs-on: ubuntu-latest
+    name: unit${{ !contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && '+component' || '' }}${{ !contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
+    if: >-
+      contains(format(' {0} ', inputs.combine-levels), ' unit ')
+      && !contains(format(' {0} ', inputs.combine-levels), ' lint ')
+      || !contains(format(' {0} ', inputs.combine-levels), ' unit ')
+      && inputs.unit != ''
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
@@ -188,6 +278,17 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Check combine-levels
+        if: inputs.combine-levels != ''
+        uses: $/actions/combine-levels
+        with:
+          levels: ${{ inputs.combine-levels }}
+          allowed: lint unit component integration
+          configured: >-
+            ${{ inputs.lint != '' && 'lint' || '' }}
+            ${{ inputs.unit != '' && 'unit' || '' }}
+            ${{ inputs.component != '' && 'component' || '' }}
+            ${{ inputs.integration != '' && 'integration' || '' }}
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,21 +314,58 @@ jobs:
           build-args: ${{ inputs.image-build-args }}
           working-directory: ${{ inputs.working-directory }}
       - name: Unit tests
+        id: first
         uses: $/actions/test-level
         with:
           level: unit
           id: ${{ inputs.name != '' && format('{0}-unit', inputs.name) || 'unit' }}
           working-directory: ${{ inputs.working-directory }}
           artifacts: ${{ inputs.artifacts }}
+          isolate: ${{ contains(format(' {0} ', inputs.combine-levels), ' unit ') }}
           command: >-
             python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
             ${{ steps.setup.outputs.cov-args }} --cov-branch
             --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
             ${{ inputs.unit }}
+      # Also after a failed level (its results count too), but not when the setup failed.
+      - name: Component tests
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') }}
+        uses: $/actions/test-level
+        with:
+          level: component
+          id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
+          working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
+          isolate: "true"
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.setup.outputs.cov-args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.component }}
+      - name: Integration tests
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') }}
+        uses: $/actions/test-level
+        with:
+          level: integration
+          id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
+          working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
+          isolate: "true"
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.setup.outputs.cov-args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.integration }}
 
   component:
-    if: inputs.component != ''
-    runs-on: ubuntu-latest
+    name: component${{ !contains(format(' {0} ', inputs.combine-levels), ' lint ') && !contains(format(' {0} ', inputs.combine-levels), ' unit ') && contains(format(' {0} ', inputs.combine-levels), ' component ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') && '+integration' || '' }}
+    if: >-
+      contains(format(' {0} ', inputs.combine-levels), ' component ')
+      && !contains(format(' {0} ', inputs.combine-levels), ' lint ')
+      && !contains(format(' {0} ', inputs.combine-levels), ' unit ')
+      || !contains(format(' {0} ', inputs.combine-levels), ' component ')
+      && inputs.component != ''
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
@@ -235,6 +373,17 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Check combine-levels
+        if: inputs.combine-levels != ''
+        uses: $/actions/combine-levels
+        with:
+          levels: ${{ inputs.combine-levels }}
+          allowed: lint unit component integration
+          configured: >-
+            ${{ inputs.lint != '' && 'lint' || '' }}
+            ${{ inputs.unit != '' && 'unit' || '' }}
+            ${{ inputs.component != '' && 'component' || '' }}
+            ${{ inputs.integration != '' && 'integration' || '' }}
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -260,21 +409,43 @@ jobs:
           build-args: ${{ inputs.image-build-args }}
           working-directory: ${{ inputs.working-directory }}
       - name: Component tests
+        id: first
         uses: $/actions/test-level
         with:
           level: component
           id: ${{ inputs.name != '' && format('{0}-component', inputs.name) || 'component' }}
           working-directory: ${{ inputs.working-directory }}
           artifacts: ${{ inputs.artifacts }}
+          isolate: ${{ contains(format(' {0} ', inputs.combine-levels), ' component ') }}
           command: >-
             python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
             ${{ steps.setup.outputs.cov-args }} --cov-branch
             --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
             ${{ inputs.component }}
+      # Also after a failed level (its results count too), but not when the setup failed.
+      - name: Integration tests
+        if: ${{ !cancelled() && steps.first.outcome != 'skipped' && contains(format(' {0} ', inputs.combine-levels), ' component ') && contains(format(' {0} ', inputs.combine-levels), ' integration ') }}
+        uses: $/actions/test-level
+        with:
+          level: integration
+          id: ${{ inputs.name != '' && format('{0}-integration', inputs.name) || 'integration' }}
+          working-directory: ${{ inputs.working-directory }}
+          artifacts: ${{ inputs.artifacts }}
+          isolate: "true"
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            ${{ steps.setup.outputs.cov-args }} --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            ${{ inputs.integration }}
 
   integration:
-    if: inputs.integration != ''
-    runs-on: ubuntu-latest
+    if: >-
+      inputs.integration != ''
+      && !(contains(format(' {0} ', inputs.combine-levels), ' integration ')
+      && (contains(format(' {0} ', inputs.combine-levels), ' lint ')
+      || contains(format(' {0} ', inputs.combine-levels), ' unit ')
+      || contains(format(' {0} ', inputs.combine-levels), ' component ')))
+    runs-on: ${{ inputs.runs-on }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
@@ -282,6 +453,17 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Check combine-levels
+        if: inputs.combine-levels != ''
+        uses: $/actions/combine-levels
+        with:
+          levels: ${{ inputs.combine-levels }}
+          allowed: lint unit component integration
+          configured: >-
+            ${{ inputs.lint != '' && 'lint' || '' }}
+            ${{ inputs.unit != '' && 'unit' || '' }}
+            ${{ inputs.component != '' && 'component' || '' }}
+            ${{ inputs.integration != '' && 'integration' || '' }}
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

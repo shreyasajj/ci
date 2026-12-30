@@ -43,6 +43,13 @@ inputs:
       files-<id> when the tests end, also when they fail. The report does not read it. Empty
       means nothing is uploaded.
     default: ""
+  isolate:
+    description: >-
+      "true" runs the command apart from the other levels of the same job: with a HOME, XDG
+      directories, XDG_RUNTIME_DIR and TMPDIR of its own, no session bus or display inherited,
+      the coverage counters (*.gcda) of earlier steps removed, and the processes it leaves
+      running stopped and named in a warning (scripts/level_isolation.py).
+    default: "false"
 runs:
   using: composite
   steps:
@@ -57,11 +64,16 @@ runs:
         INPUT_COVERAGE: ${{ inputs.coverage }}
         INPUT_CWD: ${{ inputs.working-directory }}
         INPUT_EXPECTED: ${{ inputs.expected }}
+        INPUT_ISOLATE: ${{ inputs.isolate }}
         JOB_ID: ${{ github.job }}
       run: |
         case "$INPUT_LEVEL" in
           unit|component|integration) ;;
           *) echo "::error::level must be unit, component or integration, got '$INPUT_LEVEL'"; exit 2 ;;
+        esac
+        case "$INPUT_ISOLATE" in
+          true|false) ;;
+          *) echo "::error::isolate must be true or false, got '$INPUT_ISOLATE'"; exit 2 ;;
         esac
         id="$(printf %s "${INPUT_ID:-$JOB_ID}" | tr -c 'A-Za-z0-9._-' -)"
         out="$RUNNER_TEMP/ci-out-$INPUT_LEVEL-$id"
@@ -72,8 +84,14 @@ runs:
         echo "coverage=$out/coverage" >> "$GITHUB_OUTPUT"
         echo "id=$id" >> "$GITHUB_OUTPUT"
 
+        isolation="$GITHUB_ACTION_PATH/../../scripts/level_isolation.py"
+        python3 "$isolation" --capacity
         set +e
-        (cd "$INPUT_CWD" && bash -eo pipefail -c "$INPUT_COMMAND")
+        if [ "$INPUT_ISOLATE" = true ]; then
+          python3 "$isolation" --level "$INPUT_LEVEL" --directory "$INPUT_CWD" --command "$INPUT_COMMAND"
+        else
+          (cd "$INPUT_CWD" && bash -eo pipefail -c "$INPUT_COMMAND")
+        fi
         status=$?
         set -e
 

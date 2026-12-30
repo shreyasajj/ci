@@ -169,6 +169,35 @@ are skipped).
       artifacts: test/shots/*.png
 ```
 
+### Several levels in one job
+
+By default each level has a job of its own, which sets up and builds for itself. When a level's own
+tests take seconds, that job is nearly all setup. `combine-levels` of cpp.yml and python.yml runs
+the levels it lists in one job, after one setup:
+
+```yaml
+      combine-levels: unit component       # python.yml also takes lint
+      setup-combined: sh ci/setup.sh test  # cpp.yml only; without it, setup
+```
+
+- The job is named after its levels (`ci / unit+component`). The levels not listed keep theirs, and
+  without the input nothing changes. `timeout-minutes` is for the whole job.
+- They run in the order lint, unit, component, integration. One that fails fails the job, but the
+  next ones still run and upload. A failed setup skips them all.
+- The artifacts keep their names (`ci-tests-<level>-<id>`), so the report and its gates don't change.
+- The working directory is shared, so a level's command that builds first finds the build done.
+  Coverage counters (`*.gcda`) are removed before each level. Files matching `artifacts` that an
+  earlier level left are uploaded again with the next one's.
+- Everything else is each level's own (`test-level`'s `isolate`): `HOME`, the `XDG_*` directories,
+  `XDG_RUNTIME_DIR` and `TMPDIR` are new and removed afterwards; `DISPLAY`, `WAYLAND_DISPLAY`,
+  `XAUTHORITY` and `DBUS_SESSION_BUS_ADDRESS` are unset; processes it leaves running are stopped and
+  named in a warning. A tool the setup put under `HOME` must be found by an absolute path. git
+  still reads the job's own global configuration.
+- An unknown name, a single name or a level without a command fails every job of the call.
+
+Combining makes one longer job of several short ones: it saves runner time, but the report is later
+if the combined job becomes the slowest of the run.
+
 ### The report job
 
 A job in a reusable workflow can't `need` a job of its caller, so the report and gate live in the
@@ -754,6 +783,8 @@ Caller permissions: `contents: read`.
 | `image-file`, `image-target`, `image-build-args` | `""` | Dockerfile (default `<image-context>/Dockerfile`), stage, and newline `KEY=VALUE` build arguments. |
 | `image-tag` | `ci-image` | Name the image is loaded under (`CI_IMAGE`) and the key of its cache. |
 | `artifacts` | `""` | Paths or globs, relative to `working-directory`, each level job uploads as `files-<id>` when its tests end, also on failure. Empty: nothing. |
+| `combine-levels` | `""` | Two or more of `lint unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
+| `runs-on` | `ubuntu-latest` | Runner label of the lint and level jobs, such as `ubuntu-24.04-arm`. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 Output: `test-levels`, the levels the call runs, comma separated (such as `unit,,integration`). The
@@ -821,6 +852,9 @@ dependencies. Caller permissions: `contents: read`.
 | `lint` | `""` | One `name: command` per line; empty skips lint. |
 | `forbid-hosts`, `forbid-hosts-allow` | `""` | As in python.yml. |
 | `artifacts` | `""` | As in python.yml. There is no image input: the jobs run in a container, which has no docker. |
+| `combine-levels` | `""` | Two or more of `unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
+| `setup-combined` | `""` | Replaces `setup` in the job of `combine-levels` when not empty; the `setup-<level>` inputs are not used there. |
+| `runs-on` | `ubuntu-latest` | Runner label of every job, such as `ubuntu-24.04-arm`. |
 | `timeout-minutes` | `30` | Timeout of each job. |
 
 ```yaml
@@ -937,6 +971,14 @@ Runs one test level and uploads its artifacts ([contract](#the-test-level-contra
 | `working-directory` | `.` | Directory the command runs in and the globs are relative to. |
 | `expected` | `""` | Newline list of test names that must appear in the results; a missing one is a failed row. |
 | `artifacts` | `""` | Newline list of paths or globs, relative to `working-directory` (`!` excludes), uploaded as `files-<id>` when the tests end, also when they fail. |
+| `isolate` | `false` | `true`: run the command apart from the other levels of the job ([what that means](#several-levels-in-one-job)). |
+
+The log also names the runner's processors and memory.
+
+### combine-levels
+
+Checks the `combine-levels` input for the language workflows: inputs `levels`, `allowed` and
+`configured` (the names whose command is not empty), all required.
 
 ### level-image
 
@@ -1113,6 +1155,9 @@ level, so its report has exactly one test and one coverage artifact, and checks 
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
-against `readelf` and `nm` on the runner's libraries.
+against `readelf` and `nm` on the runner's libraries. `selftest-part2.yml` runs on pull requests: the
+C++ and Python examples with `combine-levels`, where one level looks for what the other left behind,
+and a level after a failed one. `tests/test_workflow_inputs.py` compares every input, job and step
+with those of v1.6.1, because callers follow `latest`: extend its snapshot, never change it to fit.
 `codeql-self.yml` runs CodeQL on this repository through its own `codeql.yml`.
 Commit messages follow Conventional Commits: they decide the next version. See `AGENTS.md`.

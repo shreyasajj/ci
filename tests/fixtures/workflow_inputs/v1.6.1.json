@@ -1,0 +1,821 @@
+{
+ "inputs": {
+  ".github/workflows/codeql-fix-prs.yml": {},
+  ".github/workflows/codeql.yml": {
+   "languages": {
+    "type": "string",
+    "required": "true"
+   },
+   "build-mode": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "build-command": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "java-version": {
+    "type": "string",
+    "default": "\"21\""
+   },
+   "android-sdk-packages": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "queries": {
+    "type": "string",
+    "default": "security-extended"
+   }
+  },
+  ".github/workflows/cpp.yml": {
+   "name": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "container": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "bootstrap": {
+    "type": "string",
+    "default": ">-\napt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y\n--no-install-recommends ca-certificates git python3"
+   },
+   "setup": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "setup-lint": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "setup-unit": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "setup-component": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "setup-integration": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "working-directory": {
+    "type": "string",
+    "default": "\".\""
+   },
+   "env": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "unit": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "component": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "integration": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "expected-unit": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "expected-component": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "expected-integration": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "lint": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "forbid-hosts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "forbid-hosts-allow": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "artifacts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "timeout-minutes": {
+    "type": "number",
+    "default": "30"
+   }
+  },
+  ".github/workflows/dependabot-automerge.yml": {},
+  ".github/workflows/gradle.yml": {
+   "name": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "java-version": {
+    "type": "string",
+    "default": "\"21\""
+   },
+   "android-sdk-packages": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "apt-packages": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "working-directory": {
+    "type": "string",
+    "default": "\".\""
+   },
+   "env": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "unit": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "component": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "integration": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "coverage": {
+    "type": "string",
+    "default": "|\n**/build/reports/jacoco/**/*.xml\n**/build/reports/kover/report*.xml\n**/build/reports/coverage/test/**/report.xml"
+   },
+   "lint": {
+    "type": "string",
+    "default": "|\nandroid lint: ./gradlew lint"
+   },
+   "forbid-hosts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "forbid-hosts-allow": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "dependency-review": {
+    "type": "boolean",
+    "default": "true"
+   },
+   "image-context": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-file": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-tag": {
+    "type": "string",
+    "default": "ci-image"
+   },
+   "image-target": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-build-args": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "artifacts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "timeout-minutes": {
+    "type": "number",
+    "default": "45"
+   }
+  },
+  ".github/workflows/next-version.yml": {
+   "initial-version": {
+    "type": "string",
+    "default": "\"0.1.0\""
+   }
+  },
+  ".github/workflows/node.yml": {
+   "name": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "node-version": {
+    "type": "string",
+    "default": "\"24\""
+   },
+   "install": {
+    "type": "string",
+    "default": "npm ci"
+   },
+   "apt-packages": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "working-directory": {
+    "type": "string",
+    "default": "\".\""
+   },
+   "env": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "unit": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "component": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "integration": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "lint": {
+    "type": "string",
+    "default": "|\nlint: npm run lint"
+   },
+   "forbid-hosts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "forbid-hosts-allow": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "dependency-review": {
+    "type": "boolean",
+    "default": "true"
+   },
+   "image-context": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-file": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-tag": {
+    "type": "string",
+    "default": "ci-image"
+   },
+   "image-target": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-build-args": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "artifacts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "timeout-minutes": {
+    "type": "number",
+    "default": "30"
+   }
+  },
+  ".github/workflows/publish.yml": {
+   "version": {
+    "type": "string",
+    "required": "true"
+   },
+   "tag": {
+    "type": "string",
+    "required": "true"
+   },
+   "notes": {
+    "type": "string",
+    "required": "true"
+   },
+   "files": {
+    "type": "string",
+    "default": "release/**/*"
+   },
+   "move-major-tag": {
+    "type": "boolean",
+    "default": "false"
+   },
+   "move-latest-tag": {
+    "type": "boolean",
+    "default": "false"
+   }
+  },
+  ".github/workflows/python.yml": {
+   "name": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "python-version": {
+    "type": "string",
+    "default": "\"3.13\""
+   },
+   "install": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "apt-packages": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "working-directory": {
+    "type": "string",
+    "default": "\".\""
+   },
+   "env": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "source": {
+    "type": "string",
+    "required": "true"
+   },
+   "unit": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "component": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "integration": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "lint": {
+    "type": "string",
+    "default": "|\nruff check: ruff check --output-format=github .\nruff format: ruff format --check ."
+   },
+   "forbid-hosts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "forbid-hosts-allow": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "ha-validate": {
+    "type": "boolean",
+    "default": "false"
+   },
+   "dependency-review": {
+    "type": "boolean",
+    "default": "true"
+   },
+   "image-context": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-file": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-tag": {
+    "type": "string",
+    "default": "ci-image"
+   },
+   "image-target": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "image-build-args": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "artifacts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "timeout-minutes": {
+    "type": "number",
+    "default": "30"
+   }
+  },
+  ".github/workflows/report.yml": {
+   "needs": {
+    "type": "string",
+    "required": "true"
+   },
+   "gates": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "title": {
+    "type": "string",
+    "default": "Tests and coverage"
+   },
+   "strict-results": {
+    "type": "boolean",
+    "default": "false"
+   }
+  },
+  ".github/workflows/secret-scan.yml": {},
+  "actions/elf-floor/action.yml": {
+   "paths": {
+    "required": "true"
+   },
+   "glibc": {
+    "default": "\"\""
+   },
+   "glibcxx": {
+    "default": "\"\""
+   },
+   "qt": {
+    "default": "\"\""
+   },
+   "forbid-qt-private": {
+    "default": "\"false\""
+   },
+   "allow-qt-private": {
+    "default": "\"\""
+   },
+   "allow-needed": {
+    "default": "\"\""
+   },
+   "title": {
+    "default": "ELF floor"
+   }
+  },
+  "actions/forbid-hosts/action.yml": {
+   "hosts": {
+    "required": "true"
+   },
+   "allow": {
+    "default": "\"\""
+   },
+   "title": {
+    "default": "Forbidden hosts"
+   },
+   "working-directory": {
+    "default": "\".\""
+   }
+  },
+  "actions/gradle-setup/action.yml": {
+   "java-version": {
+    "default": "\"21\""
+   },
+   "android-sdk-packages": {
+    "default": "\"\""
+   },
+   "apt-packages": {
+    "default": "\"\""
+   },
+   "env": {
+    "default": "\"\""
+   }
+  },
+  "actions/ha-package/action.yml": {
+   "version": {
+    "required": "true"
+   },
+   "root": {
+    "default": "\".\""
+   }
+  },
+  "actions/ha-validate/action.yml": {},
+  "actions/job-env/action.yml": {
+   "env": {
+    "default": "\"\""
+   },
+   "apt-packages": {
+    "default": "\"\""
+   }
+  },
+  "actions/level-image/action.yml": {
+   "context": {
+    "required": "true"
+   },
+   "file": {
+    "default": "\"\""
+   },
+   "tag": {
+    "default": "ci-image"
+   },
+   "target": {
+    "default": "\"\""
+   },
+   "build-args": {
+    "default": "\"\""
+   },
+   "working-directory": {
+    "default": "\".\""
+   },
+   "cache-scope": {
+    "default": "\"\""
+   }
+  },
+  "actions/next-version/action.yml": {
+   "initial-version": {
+    "default": "\"0.1.0\""
+   }
+  },
+  "actions/node-setup/action.yml": {
+   "node-version": {
+    "default": "\"24\""
+   },
+   "apt-packages": {
+    "default": "\"\""
+   },
+   "env": {
+    "default": "\"\""
+   },
+   "install": {
+    "default": "npm ci"
+   },
+   "working-directory": {
+    "default": "\".\""
+   }
+  },
+  "actions/publish-release/action.yml": {
+   "version": {
+    "required": "true"
+   },
+   "tag": {
+    "required": "true"
+   },
+   "notes": {
+    "required": "true"
+   },
+   "files": {
+    "default": "release/**/*"
+   },
+   "move-major-tag": {
+    "default": "\"false\""
+   },
+   "move-latest-tag": {
+    "default": "\"false\""
+   },
+   "token": {
+    "default": "${{ github.token }}"
+   }
+  },
+  "actions/python-setup/action.yml": {
+   "python-version": {
+    "default": "\"3.13\""
+   },
+   "apt-packages": {
+    "default": "\"\""
+   },
+   "env": {
+    "default": "\"\""
+   },
+   "install": {
+    "default": "\"\""
+   },
+   "working-directory": {
+    "default": "\".\""
+   },
+   "coverage-source": {
+    "default": "\"\""
+   }
+  },
+  "actions/release-artifacts/action.yml": {
+   "path": {
+    "default": "release"
+   }
+  },
+  "actions/report/action.yml": {
+   "title": {
+    "default": "Tests and coverage"
+   },
+   "gates": {
+    "default": "\"\""
+   },
+   "needs": {
+    "default": "\"{}\""
+   },
+   "strict-results": {
+    "default": "\"false\""
+   }
+  },
+  "actions/run-checks/action.yml": {
+   "checks": {
+    "required": "true"
+   },
+   "title": {
+    "default": "Lint"
+   },
+   "working-directory": {
+    "default": "\".\""
+   }
+  },
+  "actions/test-level/action.yml": {
+   "level": {
+    "required": "true"
+   },
+   "command": {
+    "required": "true"
+   },
+   "id": {
+    "default": "\"\""
+   },
+   "results": {
+    "default": "$CI_RESULTS_DIR/**/*.xml"
+   },
+   "coverage": {
+    "default": "|\n$CI_COVERAGE_DIR/**/*.xml\n$CI_COVERAGE_DIR/**/*.info\n$CI_COVERAGE_DIR/**/lcov*"
+   },
+   "working-directory": {
+    "default": "\".\""
+   },
+   "expected": {
+    "default": "\"\""
+   },
+   "artifacts": {
+    "default": "\"\""
+   }
+  }
+ },
+ "jobs": {
+  ".github/workflows/codeql-fix-prs.yml": {
+   "fix-prs": [
+    "Check the app secrets",
+    "Check out the script",
+    "Create the app token",
+    "Open fix pull requests"
+   ]
+  },
+  ".github/workflows/codeql.yml": {
+   "analyze": [
+    "Check out",
+    "Choose the build mode",
+    "Set up Java and Gradle",
+    "Initialise CodeQL",
+    "Build",
+    "Analyse"
+   ]
+  },
+  ".github/workflows/cpp.yml": {
+   "lint": [
+    "Bootstrap the container",
+    "Check out",
+    "Trust the checkout",
+    "Set the job environment",
+    "Set up",
+    "Lint",
+    "Forbidden hosts"
+   ],
+   "unit": [
+    "Bootstrap the container",
+    "Check out",
+    "Trust the checkout",
+    "Set the job environment",
+    "Set up",
+    "Unit tests"
+   ],
+   "component": [
+    "Bootstrap the container",
+    "Check out",
+    "Trust the checkout",
+    "Set the job environment",
+    "Set up",
+    "Component tests"
+   ],
+   "integration": [
+    "Bootstrap the container",
+    "Check out",
+    "Trust the checkout",
+    "Set the job environment",
+    "Set up",
+    "Integration tests"
+   ]
+  },
+  ".github/workflows/dependabot-automerge.yml": {
+   "automerge": [
+    "Read the update",
+    "Write the update to the summary",
+    "Check the update and the app secrets",
+    "Create the app token",
+    "Enable auto-merge"
+   ]
+  },
+  ".github/workflows/gradle.yml": {
+   "lint": [
+    "Check out",
+    "Set up",
+    "Lint",
+    "Forbidden hosts"
+   ],
+   "unit": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Unit tests"
+   ],
+   "component": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Component tests"
+   ],
+   "integration": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Integration tests"
+   ],
+   "dependency-review": [
+    "Review dependencies"
+   ]
+  },
+  ".github/workflows/next-version.yml": {
+   "version": [
+    "Check out with full history and tags",
+    "Next version"
+   ]
+  },
+  ".github/workflows/node.yml": {
+   "lint": [
+    "Check out",
+    "Set up",
+    "Lint",
+    "Forbidden hosts"
+   ],
+   "unit": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Unit tests"
+   ],
+   "component": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Component tests"
+   ],
+   "integration": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Integration tests"
+   ],
+   "dependency-review": [
+    "Review dependencies"
+   ]
+  },
+  ".github/workflows/publish.yml": {
+   "publish": [
+    "Publish release"
+   ]
+  },
+  ".github/workflows/python.yml": {
+   "lint": [
+    "Check out",
+    "Set up",
+    "Install ruff",
+    "Lint",
+    "Forbidden hosts"
+   ],
+   "unit": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Unit tests"
+   ],
+   "component": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Component tests"
+   ],
+   "integration": [
+    "Check out",
+    "Set up",
+    "Build the image",
+    "Integration tests"
+   ],
+   "ha-validate": [
+    "Check out",
+    "Validate the integration"
+   ],
+   "dependency-review": [
+    "Review dependencies"
+   ]
+  },
+  ".github/workflows/report.yml": {
+   "report": [
+    "Report"
+   ]
+  },
+  ".github/workflows/secret-scan.yml": {
+   "gitleaks": [
+    "Check out",
+    "Install gitleaks",
+    "Scan the history"
+   ]
+  }
+ }
+}
