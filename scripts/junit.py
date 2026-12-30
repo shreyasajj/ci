@@ -15,6 +15,8 @@ Outcome = Literal["passed", "failed", "skipped"]
 QT_FIXTURES = frozenset({"initTestCase", "cleanupTestCase"})
 
 NO_RESULTS_FAILED = "no results: the command failed before writing any"
+NO_RESULTS_PASSED = "no results: the command succeeded but reported no test"
+ALL_SKIPPED = "no results: expected, but every test was skipped"
 COMMAND_FAILED = "command failed but no failing test was reported"
 NO_OUTCOME = "no outcome.json: the test step did not finish"
 INVALID_EXPECTED = "invalid expected list"
@@ -162,12 +164,17 @@ def _short_names(ids: set[str], level: str) -> dict[str, str]:
     return short if len(set(short.values())) == len(ids) else {i: i for i in ids}
 
 
-def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -> LevelResult:
+def load_level(
+    level: str, artifact_dirs: list[Path], root: str | None = None, strict: bool = False
+) -> LevelResult:
     """Combine the artifact directories of one test level into a LevelResult.
 
     Rows of different artifacts never merge: when the level has several artifact ids, every row
     and failed or skipped entry is named "<id>: <name>" (a trailing -<level> is dropped from the
     id). Absolute names lose the working directory recorded in outcome.json, else `root`.
+
+    strict also fails an artifact without a single test case though its command succeeded, and
+    an expected name whose tests were all skipped.
     """
     result = LevelResult(level)
     rows: dict[str, Row] = {}
@@ -191,6 +198,7 @@ def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -
             row_for(key).note = NO_OUTCOME
         command_ok = meta.get("outcome") == "success"
         failed_before = len(result.failed)
+        reported = False
         cwd = meta.get("working-directory")
         bases = [cwd, *roots] if isinstance(cwd, str) else roots
         prefix = f"{key}: " if several else ""
@@ -211,11 +219,13 @@ def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -
             try:
                 cases = parse_junit(file)
             except JunitError as err:
+                reported = True
                 row = row_for(prefix + file.stem)
                 row.failed += 1
                 row.note = f"crashed ({cell(str(err))})"
                 result.failed.append(TestCase(row.key, file.name, "failed", str(err)))
                 continue
+            reported = reported or bool(cases)
             for case in cases:
                 case.row = prefix + relative(case.row, bases)
                 row = row_for(case.row)
@@ -232,11 +242,15 @@ def load_level(level: str, artifact_dirs: list[Path], root: str | None = None) -
 
         if files and not command_ok and len(result.failed) == failed_before and not missing:
             row_for(key).note = row_for(key).note or COMMAND_FAILED
+        if strict and command_ok and not reported:
+            row_for(key).note = row_for(key).note or NO_RESULTS_PASSED
         if invalid_expected:  # last, so a command-failure note is never masked
             row_for(key).note = row_for(key).note or INVALID_EXPECTED
 
     for name in expected:
         if name not in rows:
             rows[name] = Row(name, 0, 0, 0, None, "no results")
+        elif strict and rows[name].skipped and not rows[name].passed and not rows[name].failed:
+            rows[name].note = rows[name].note or ALL_SKIPPED
     result.rows = list(rows.values())
     return result

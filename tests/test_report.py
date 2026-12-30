@@ -551,3 +551,34 @@ def test_cli_planned_artifact_missing_fails(tmp_path, capsys):
     assert f"::error::{message}" in err
     assert f"- {message}" in out
     assert "'ci-tests-unit-a'" not in err
+
+
+def passing_unit_artifact(res):
+    (res / "ci-tests-unit-a").mkdir(parents=True)
+    (res / "ci-tests-unit-a" / "junit.xml").write_text('<testsuite name="s"><testcase name="t"/></testsuite>')
+    (res / "ci-tests-unit-a" / "outcome.json").write_text(json.dumps({"outcome": "success", "id": "a"}))
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled"])
+def test_cli_failed_need_alone_fails_the_report(tmp_path, capsys, result):
+    res = tmp_path / "res"
+    passing_unit_artifact(res)
+    needs = {"ci": {"result": "success", "outputs": {"test-levels": "unit"}}}
+    assert run_cli(res, tmp_path / "cov", "--needs", json.dumps(needs)) == 0
+    needs["lint"] = {"result": result, "outputs": {}}
+    assert run_cli(res, tmp_path / "cov", "--needs", json.dumps(needs)) == 1
+    assert capsys.readouterr().err == f"::error::job lint: {result}\n"
+
+
+def test_cli_strict_results(tmp_path, capsys):
+    # The command of ci-tests-unit-b succeeded but wrote no JUnit file: only strict sees it.
+    res = tmp_path / "res"
+    passing_unit_artifact(res)
+    (res / "ci-tests-unit-b").mkdir()
+    (res / "ci-tests-unit-b" / "outcome.json").write_text(json.dumps({"outcome": "success", "id": "b"}))
+    assert run_cli(res, tmp_path / "cov") == 0
+    assert run_cli(res, tmp_path / "cov", "--strict-results", "false") == 0
+    assert run_cli(res, tmp_path / "cov", "--strict-results", "true") == 1
+    out, err = capsys.readouterr()
+    assert "no results: the command succeeded but reported no test" in out
+    assert "::error::unit tests failed" in err

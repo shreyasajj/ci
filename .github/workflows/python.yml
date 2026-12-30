@@ -57,9 +57,10 @@ on:
           ruff format: ruff format --check .
       forbid-hosts:
         description: >-
-          Newline list of host names no tracked file may mention, documentation aside. The lint
-          job checks them (actions/forbid-hosts) over the whole repository, whatever
-          working-directory is, and runs for them even when lint is empty. Empty means no check.
+          Newline list of host names (subdomains included) that no tracked file may mention,
+          documentation aside; an entry with a slash is a repository path. The lint job checks
+          them (actions/forbid-hosts) over the whole repository, whatever working-directory is,
+          and runs for them even when lint is empty. Empty means no check.
         type: string
         default: ""
       forbid-hosts-allow:

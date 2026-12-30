@@ -4,6 +4,9 @@ Every git-tracked text file counts, comments included: workflows, shell, Dockerf
 files, Python, CMake, TOML, YAML, JSON and any other source. Only documentation is left out (see
 is_documentation), binary files, symbolic links and submodules. Outside a git repository the
 directory is walked instead.
+
+An entry with a slash is a path of the repository, to forbid using, from elsewhere, the files that
+are allowed to mention a host.
 """
 
 import argparse
@@ -21,8 +24,8 @@ HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-
 DOC_SUFFIXES = {".md", ".markdown", ".mdx", ".rst", ".adoc", ".asciidoc"}
 DOC_NAMES = {"license", "licence", "copying", "notice", "authors", "changelog", "changes", "readme"}
 DOC_DIRS = {"doc", "docs"}
-DOC_DIR_SUFFIXES = {"", ".txt", ".html", ".svg"}
-# The guard's own settings in a caller's workflow: the lines that name the hosts it forbids.
+DOC_DIR_SUFFIXES = {".txt", ".html", ".svg"}
+# A key of a YAML mapping, to find the guard's own settings in a workflow.
 SETTING_RE = re.compile(r"^(\s*(?:-\s+)?)([\w-]+):(?:\s+(.*))?$")
 MAX_ROWS = 200
 
@@ -36,12 +39,20 @@ class Hit:
 
 
 def parse_hosts(text: str) -> list[str]:
-    """Return the lower-cased host names of a newline list; raise ValueError on anything else."""
+    """Return the lower-cased host names and repository paths of a newline list.
+
+    Raise ValueError on anything else. A path has a slash and loses a leading `./` and a
+    trailing `/`.
+    """
     hosts = []
     for entry in list_lines(text):
         host = entry.lower()
-        if not HOST_RE.fullmatch(host):
-            raise ValueError(f"not a host name (give it without scheme, port or path): {entry!r}")
+        if "/" in host:
+            host = host.removeprefix("./").strip("/")
+            if not host or ":" in host or HOST_RE.fullmatch(host.split("/")[0]):
+                raise ValueError(f"give a host without scheme and path, or a repository path: {entry!r}")
+        elif not HOST_RE.fullmatch(host):
+            raise ValueError(f"not a host name (a repository path needs a slash): {entry!r}")
         if host not in hosts:
             hosts.append(host)
     if not hosts:
@@ -50,14 +61,14 @@ def parse_hosts(text: str) -> list[str]:
 
 
 def host_pattern(hosts: list[str]) -> re.Pattern[str]:
-    """Match any of the hosts as a whole host name, in any case.
+    """Match any of the hosts, and its subdomains, as a whole host name in any case.
 
-    A longer name (a subdomain, `x-host`, `host.other`) is another host. A dash or dot that does
-    not continue a name does not hide the host, as in the shell's `${MIRROR:-host}`.
+    A longer name (`xhost`, `x-host`, `host.other`) is another host. A dash that does not continue
+    a name does not hide the host, as in the shell's `${MIRROR:-host}`. Paths match the same way.
     """
     names = "|".join(re.escape(h) for h in sorted(hosts, key=len, reverse=True))
     return re.compile(
-        rf"(?<![a-z0-9])(?<![a-z0-9][-.])({names})(?![a-z0-9])(?!-+[a-z0-9])(?!\.[a-z0-9])", re.IGNORECASE
+        rf"(?<![a-z0-9])(?<![a-z0-9]-)({names})(?![a-z0-9])(?!-+[a-z0-9])(?!\.[a-z0-9])", re.IGNORECASE
     )
 
 
@@ -107,15 +118,17 @@ def read_text(path: Path) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def setting_lines(path: str, text: str, hosts: list[str]) -> set[int]:
-    """Return the lines of a workflow or action that only tell this guard which hosts to forbid.
+def setting_lines(path: str, text: str, own: set[str]) -> set[int]:
+    """Return the lines of a workflow or action that only configure this guard.
 
-    They are the value of a `forbid-hosts:` key, or of `hosts:` in a file that uses the action,
-    and count only while they hold nothing but a listed host name.
+    They are the values of `forbid-hosts:` and `forbid-hosts-allow:`, or of `hosts:` and `allow:`
+    in a file that uses the action, and count only while they hold nothing but an entry of own.
     """
     if not path.endswith((".yml", ".yaml")):
         return set()
-    keys = {"forbid-hosts", "hosts"} if "actions/forbid-hosts" in text else {"forbid-hosts"}
+    keys = {"forbid-hosts", "forbid-hosts-allow"}
+    if "actions/forbid-hosts" in text:
+        keys |= {"hosts", "allow"}
     found: set[int] = set()
     indent: int | None = None
     for number, line in enumerate(text.splitlines(), start=1):
@@ -130,18 +143,18 @@ def setting_lines(path: str, text: str, hosts: list[str]) -> set[int]:
             value = line
         else:
             continue
-        if re.sub(r"\s#.*", "", value).strip().strip("\"'").lower() in hosts:
+        if re.sub(r"\s#.*", "", value).strip().strip("\"'") in own:
             found.add(number)
     return found
 
 
-def scan(path: str, text: str, hosts: list[str]) -> list[Hit]:
+def scan(path: str, text: str, hosts: list[str], own: set[str] = frozenset()) -> list[Hit]:
     """Return the first mention of each host on each line."""
     lowered = text.lower()
     if not any(host in lowered for host in hosts):
         return []
     pattern = host_pattern(hosts)
-    settings = setting_lines(path, text, hosts)
+    settings = setting_lines(path, text, own)
     hits = []
     for number, line in enumerate(text.splitlines(), start=1):
         if number in settings:
@@ -157,8 +170,8 @@ def render(title: str, hosts: list[str], hits: list[Hit], scanned: int, allowed:
     out = [f"## {title}", ""]
     names = ", ".join(f"`{h}`" for h in hosts)
     if hits:
-        out += [f"❌ {len(hits)} mentions of {names} in {scanned} files.", ""]
-        out += ["| File | Line | Host | Text |", "| --- | ---: | --- | --- |"]
+        out += [f"❌ Mentions of {names}: {len(hits)}, in {scanned} files scanned.", ""]
+        out += ["| File | Line | Forbidden | Text |", "| --- | ---: | --- | --- |"]
         rows = [f"| {cell(h.path)} | {h.line} | {h.host} | {cell(h.text[:200])} |" for h in hits]
         out += cap_lines(rows, MAX_ROWS, f"\n… {len(hits) - MAX_ROWS} more; the job log has them all.")
     else:
@@ -170,7 +183,7 @@ def render(title: str, hosts: list[str], hits: list[Hit], scanned: int, allowed:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hosts", required=True, help="newline list of host names")
+    parser.add_argument("--hosts", required=True, help="newline list of host names, or paths")
     parser.add_argument("--allow", default="", help="newline list of path globs that may mention them")
     parser.add_argument("--root", default=".", help="directory to scan; the globs are relative to it")
     parser.add_argument("--title", default="Forbidden hosts")
@@ -186,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::forbid-hosts: {escape_data(str(exc))}")
         return 2
     globs = {glob: glob_pattern(glob) for glob in list_lines(args.allow)}
+    own = {*list_lines(args.hosts), *globs}
     files, tracked = list_files(root)
     if not files:
         print(f"::error::forbid-hosts: no files to scan in {escape_data(args.root)}; is it checked out?")
@@ -201,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         if text is None:
             continue
         scanned += 1
-        found = scan(path, text, hosts)
+        found = scan(path, text, hosts, own)
         if found and any(pattern.fullmatch(path) for pattern in globs.values()):
             allowed[path] = len(found)
         else:
@@ -211,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     prefix = os.path.relpath(root.resolve(), Path(args.workspace).resolve())
     for hit in hits:
         shown = os.path.normpath(os.path.join(prefix, hit.path))
-        message = f"forbidden host {hit.host}: {hit.text[:200]}"
+        message = f"{hit.host} must not be used here: {hit.text[:200]}"
         print(f"::error file={escape_property(shown)},line={hit.line}::{escape_data(message)}")
     text = render(args.title, hosts, hits, scanned, allowed)
     if args.summary:

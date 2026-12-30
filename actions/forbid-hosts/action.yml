@@ -6,7 +6,8 @@ inputs:
   hosts:
     description: >-
       Newline list of host names, such as archive.example.org. A name matches as a whole, in any
-      case; a subdomain is another host and needs its own line.
+      case, and covers its subdomains. An entry with a slash is a path of the repository, such as
+      ci/setup-live.sh, to forbid using the allowed files from elsewhere.
     required: true
   allow:
     description: >-

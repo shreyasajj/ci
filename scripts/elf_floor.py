@@ -39,9 +39,9 @@ ARCHIVE_ERRORS = (tarfile.TarError, zipfile.BadZipFile, zlib.error, lzma.LZMAErr
 ARCHIVE_ERRORS += (RuntimeError, ValueError)  # an encrypted zip, an impossible header
 
 PT_LOAD, PT_DYNAMIC = 1, 2
-SHT_NOBITS = 8
+SHT_NOBITS, SHT_DYNSYM = 8, 11
 DT_NEEDED, DT_STRTAB, DT_STRSZ = 1, 5, 10
-DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFFE, 0x6FFFFFFF
+DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFF0, 0x6FFFFFFE, 0x6FFFFFFF
 
 FAMILIES = ("GLIBC", "GLIBCXX", "CXXABI", "Qt")
 VERSION_RE = re.compile(r"(GLIBCXX|GLIBC|CXXABI|Qt)_(?:LDBL_|IEEE128_)?(\d+(?:\.\d+)*)(_PRIVATE_API)?")
@@ -78,6 +78,8 @@ class Elf:
     needed: list[str] = field(default_factory=list)
     # (library, symbol version), in file order.
     versions: list[tuple[str, str]] = field(default_factory=list)
+    # The symbols taken from Qt's private ABI; None when the file does not say which.
+    private_symbols: list[str] | None = field(default_factory=list)
     error: str = ""
 
 
@@ -85,6 +87,7 @@ class Elf:
 class Limits:
     floors: dict[str, Version]
     forbid_qt_private: bool = False
+    allow_qt_private: list[str] = field(default_factory=list)
     allow_needed: list[str] = field(default_factory=list)
 
 
@@ -156,11 +159,14 @@ def _parse_elf(path: str, data: bytes) -> Elf:
             dynamic = (address, offset, length)
     if dynamic is None or dynamic[2] == 0:
         return elf  # an object file or a static program
+    symtab: tuple[int, int] | None = None  # file offset, size
     for index in range(shnum if shoff else 0):
         at = shoff + index * shentsize
-        kind, _, address = read("IQQ" if wide else "III", at + 4)
+        kind, _, address, offset, length = read("IQQQQ" if wide else "5I", at + 4)
         if kind == SHT_NOBITS and address == dynamic[0]:
             return elf  # separate debug information: the headers describe data that is not there
+        if kind == SHT_DYNSYM:
+            symtab = (offset, length)
 
     def offset_of(address: int) -> int:
         for start, offset, length in loads:
@@ -194,16 +200,28 @@ def _parse_elf(path: str, data: bytes) -> Elf:
         return strings[offset:stop].decode()
 
     elf.needed = [string(offset) for offset in needed]
+    private: set[int] = set()
     if DT_VERNEED in tags:
         at = offset_of(tags[DT_VERNEED])
         for _ in range(tags.get(DT_VERNEEDNUM, 0)):
             _, count, library, aux, following = read("HHIII", at)
             aux += at
             for _ in range(count):
-                _, _, _, name, next_aux = read("IHHII", aux)
+                _, _, number, name, next_aux = read("IHHII", aux)
                 elf.versions.append((string(library), string(name)))
+                kind = classify(string(name))
+                if kind and kind[2]:
+                    private.add(number)
                 aux += next_aux
             at += following
+    if private and (symtab is None or DT_VERSYM not in tags):
+        elf.private_symbols = None
+    elif private and symtab:
+        numbers = offset_of(tags[DT_VERSYM])
+        size = 24 if wide else 16
+        for index in range(symtab[1] // size):
+            if read("H", numbers + 2 * index)[0] & 0x7FFF in private:
+                elf.private_symbols.append(string(read("I", symtab[0] + index * size)[0]))
     return elf
 
 
@@ -274,6 +292,17 @@ def find_elfs(pattern: str) -> list[Elf]:
     return list(found.values())
 
 
+def private_problem(elf: Elf, name: str, library: str, allowed: list[str]) -> str:
+    """Return why a need of Qt's private ABI is not allowed, or nothing."""
+    problem = f"{name} from {library} is Qt's private ABI"
+    if elf.private_symbols is None:
+        return f"{problem}, and without section headers its symbols are unknown"
+    if not elf.private_symbols:
+        return problem
+    extra = [symbol for symbol in elf.private_symbols if symbol not in allowed]
+    return f"{problem}: {', '.join(extra)}" if extra else ""
+
+
 def problems_of(elf: Elf, limits: Limits) -> list[str]:
     """Return what makes the file unfit for the target, one text per cause."""
     if elf.error:
@@ -286,8 +315,10 @@ def problems_of(elf: Elf, limits: Limits) -> list[str]:
         family, version, private = kind
         floor = limits.floors.get(family)
         if private and limits.forbid_qt_private:
-            problems.append(f"{name} from {library} is Qt's private ABI")
-        elif floor is not None and version is None:
+            problem = private_problem(elf, name, library, limits.allow_qt_private)
+            if problem:
+                problems.append(problem)
+        if floor is not None and version is None:
             problems.append(f"{name} from {library} has no version to compare with {dotted(floor)}")
         elif floor is not None and version is not None and newer(version, floor):
             problems.append(f"{name} from {library} is above {dotted(floor)}")
@@ -346,7 +377,11 @@ def parse_limits(args: argparse.Namespace) -> Limits:
             floors["CXXABI"] = released[-1]
     if args.forbid_qt_private not in ("true", "false"):
         raise ValueError(f"forbid-qt-private must be true or false, not {args.forbid_qt_private!r}")
-    limits = Limits(floors, args.forbid_qt_private == "true", list_lines(args.allow_needed))
+    forbid = args.forbid_qt_private == "true"
+    allow_private = list_lines(args.allow_qt_private)
+    if allow_private and not forbid:
+        raise ValueError("allow-qt-private needs forbid-qt-private: true")
+    limits = Limits(floors, forbid, allow_private, list_lines(args.allow_needed))
     if not (limits.floors or limits.forbid_qt_private or limits.allow_needed):
         raise ValueError("nothing to check: set glibc, glibcxx, qt, forbid-qt-private or allow-needed")
     return limits
@@ -361,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--glibcxx", default="", help="newest GLIBCXX_ version allowed")
     parser.add_argument("--qt", default="", help="newest Qt_ version allowed")
     parser.add_argument("--forbid-qt-private", default="false", help="true or false")
+    parser.add_argument("--allow-qt-private", default="", help="newline list of symbols, as in the file")
     parser.add_argument("--allow-needed", default="", help="newline list of sonames; empty: any")
     parser.add_argument("--title", default="ELF floor")
     parser.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))

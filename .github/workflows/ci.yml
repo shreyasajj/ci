@@ -95,6 +95,8 @@ jobs:
         in the container: test -e /.dockerenv
         env: test "$EXAMPLE_ENV_CHECK" = "set by job-env"
         clang-format: git ls-files '*.cpp' '*.h' | xargs clang-format --dry-run --Werror
+      forbid-hosts: |
+        forbidden.example.test
       unit: sh run-level.sh unit
       integration: sh run-level.sh integration
 
@@ -120,6 +122,7 @@ jobs:
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
+      strict-results: true
 
   # Release: every push to the default branch that passes CI. This repository has no build job,
   # so the release has no assets.

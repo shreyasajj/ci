@@ -341,7 +341,7 @@ def declared_levels(needs: dict) -> tuple[dict[str, list[str]], list[str]]:
 
 
 def _load_tests(
-    results: Path, root: str, planned: Iterable[str] = ()
+    results: Path, root: str, planned: Iterable[str] = (), strict: bool = False
 ) -> tuple[dict[str, LevelResult | None], list[str]]:
     """The results of each level, and one problem per entry that is not a test artifact folder
     and per planned artifact whose folder is missing (a download that failed).
@@ -363,7 +363,9 @@ def _load_tests(
             else:
                 kind = "folder" if sub.is_dir() else "file"
                 problems.append(f"unexpected {kind} {sub.name!r} in the downloaded test results: {LAYOUT}")
-    tests = {level: load_level(level, dirs, root) if dirs else None for level, dirs in grouped.items()}
+    tests = {
+        level: load_level(level, dirs, root, strict) if dirs else None for level, dirs in grouped.items()
+    }
     return tests, problems
 
 
@@ -395,6 +397,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--artifacts", default="", help="newline list of the planned test artifact names (artifact_plan.py)"
     )
+    parser.add_argument(
+        "--strict-results",
+        default="false",
+        choices=["true", "false"],
+        help="true: fail a test run without any test case, and an expected test that was skipped",
+    )
     parser.add_argument("--root", default=os.environ.get("GITHUB_WORKSPACE") or os.getcwd())
     args = parser.parse_args(argv)
     try:
@@ -414,7 +422,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     coverage, unreadable = _load_coverage(args.coverage, args.root)
     planned = [name.strip() for name in args.artifacts.splitlines() if name.strip()]
-    tests, layout = _load_tests(args.results, args.root, planned)
+    tests, layout = _load_tests(args.results, args.root, planned, args.strict_results == "true")
     expected, declared = declared_levels(raw)
     markdown, reasons = render(
         args.title, tests, coverage, gates, needs, unreadable, merge_failed, expected, [*layout, *declared]

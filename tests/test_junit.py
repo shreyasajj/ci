@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 from junit import (
+    ALL_SKIPPED,
     COMMAND_FAILED,
     NO_RESULTS_FAILED,
+    NO_RESULTS_PASSED,
     JunitError,
     LevelResult,
     Row,
@@ -399,3 +401,35 @@ def test_expected_names_use_forward_slashes(tmp_path):
     (d / "outcome.json").write_text(json.dumps(meta))
     result = load_level("unit", [d])
     assert [(r.key, r.note) for r in result.rows] == [("p/t.js", "")]
+
+
+EMPTY = '<testsuites><testsuite name="s"/></testsuites>'
+SKIPPED = '<testsuite name="s"><testcase classname="k" name="t"><skipped/></testcase></testsuite>'
+PASSED = '<testsuite name="s"><testcase classname="k" name="u"/></testsuite>'
+
+
+@pytest.mark.parametrize("files", [{}, {"r.xml": EMPTY}])
+def test_strict_fails_a_successful_run_without_tests(tmp_path, files):
+    good = artifact(tmp_path, "a", "unit", "success", files={"r.xml": PASSED})
+    silent = artifact(tmp_path, "b", "unit", "success", files=files)
+    assert load_level("unit", [good, silent]).ok is True
+    result = load_level("unit", [good, silent], strict=True)
+    assert [(r.key, r.note) for r in result.rows if r.bad] == [("b", NO_RESULTS_PASSED)]
+
+
+def test_strict_keeps_the_note_of_a_failed_or_malformed_run(tmp_path):
+    failed = artifact(tmp_path, "a", "unit", "failure")
+    malformed = artifact(tmp_path, "b", "unit", "success", files={"r.xml": "<oops"})
+    result = load_level("unit", [failed, malformed], strict=True)
+    assert result.rows[0].note == NO_RESULTS_FAILED
+    assert result.rows[1].note.startswith("crashed") and len(result.rows) == 2
+
+
+def test_strict_fails_an_expected_test_that_was_skipped(tmp_path):
+    d = artifact(tmp_path, "a", "unit", "success", expected=["k"], files={"r.xml": SKIPPED})
+    assert load_level("unit", [d]).ok is True
+    assert [r.note for r in load_level("unit", [d], strict=True).rows] == [ALL_SKIPPED]
+    write(d / "r2.xml", PASSED)
+    assert load_level("unit", [d], strict=True).ok is True
+    unlisted = artifact(tmp_path, "b", "unit", "success", files={"r.xml": SKIPPED})
+    assert load_level("unit", [unlisted], strict=True).ok is True
