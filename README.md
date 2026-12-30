@@ -169,6 +169,25 @@ are skipped).
       artifacts: test/shots/*.png
 ```
 
+### Passing files to a level
+
+A level can use files an earlier job of the same run uploaded, such as a build that several jobs
+test. The later call lists the artifacts, and needs the job that uploads them:
+
+```yaml
+  tests:
+    needs: build-once
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    with:
+      download-artifacts: files-build-*
+      integration: sh ci/test-built.sh "$CI_INPUTS_DIR"
+```
+
+The files of all matching artifacts are merged into `$CI_INPUTS_DIR`, without their file modes (use
+a tar file to keep them). A name that matches nothing is no error, so the command must check for
+what it can't do without. cpp.yml and python.yml have the input; hand-written jobs can use
+`actions/download-inputs` (input `artifacts`). Don't use it in a job that builds a release.
+
 ### Several levels in one job
 
 By default each level has a job of its own, which sets up and builds for itself. When a level's own
@@ -257,6 +276,15 @@ and their ids do not grow with time (a re-run's artifact often has a lower id th
 replaces), so "latest" means the newest `created_at`, and the higher id only breaks a tie. If that
 artifact has expired, its results count as missing; an older attempt's artifact is never used
 instead.
+
+**Results that must be there.** A skipped job doesn't fail the report, and neither does a level
+that no job ran. When a job decides at run time which jobs run, name what they must leave in
+`required-results`: the report then fails, naming it, when a test artifact is absent or holds no
+test case, whatever became of its job.
+
+```yaml
+      required-results: ${{ needs.plan.outputs.required-results }}  # ci-tests-integration-platform-x …
+```
 
 ### How versions resolve
 
@@ -822,6 +850,7 @@ Caller permissions: `contents: read`.
 | `image-file`, `image-target`, `image-build-args` | `""` | Dockerfile (default `<image-context>/Dockerfile`), stage, and newline `KEY=VALUE` build arguments. |
 | `image-tag` | `ci-image` | Name the image is loaded under (`CI_IMAGE`) and the key of its cache. |
 | `artifacts` | `""` | Paths or globs, relative to `working-directory`, each level job uploads as `files-<id>` when its tests end, also on failure. Empty: nothing. |
+| `download-artifacts` | `""` | Newline list of names (`*` and `?` allowed) of artifacts of this run each level job downloads before its setup, merged into `$CI_INPUTS_DIR` (see [Passing files to a level](#passing-files-to-a-level)). Empty: none. |
 | `combine-levels` | `""` | Two or more of `lint unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
 | `runs-on` | `ubuntu-latest` | Runner label of the lint and level jobs, such as `ubuntu-24.04-arm`. |
 | `pip-cache` | `false` | Keep pip's downloads in a cache only the default branch saves (see [Caches](#caches)). Needs `pip-cache-paths`. |
@@ -894,6 +923,7 @@ dependencies. Caller permissions: `contents: read`.
 | `lint` | `""` | One `name: command` per line; empty skips lint. |
 | `forbid-hosts`, `forbid-hosts-allow` | `""` | As in python.yml. |
 | `artifacts` | `""` | As in python.yml. There is no image input: the jobs run in a container, which has no docker. |
+| `download-artifacts` | `""` | Newline list of names (`*` and `?` allowed) of artifacts of this run each level job downloads before its setup, merged into `$CI_INPUTS_DIR` (see [Passing files to a level](#passing-files-to-a-level)). Empty: none. |
 | `combine-levels` | `""` | Two or more of `unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
 | `setup-combined` | `""` | Replaces `setup` in the job of `combine-levels` when not empty; the `setup-<level>` inputs are not used there. |
 | `runs-on` | `ubuntu-latest` | Runner label of every job, such as `ubuntu-24.04-arm`. |
@@ -936,6 +966,7 @@ The job `CI passed`: tables and gates. Call it from a job named `report` with `i
 | `gates` | `""` | Lines such as `combined=100` or `unit=90`. |
 | `title` | `Tests and coverage` | Heading of the report. |
 | `strict-results` | `false` | Also fail a level run whose command succeeded without reporting a single test, and a test listed in `expected-<level>` (test-level's `expected`) that was only skipped. Without it such a run counts as passed with 0 tests. |
+| `required-results` | `""` | Newline list of test artifact names (`ci-tests-<level>-<id>`) that must be in the run and hold a test case (see [The report job](#the-report-job)). |
 
 ### next-version.yml
 
@@ -1131,8 +1162,8 @@ and pass.
 
 ### report
 
-What `report.yml` runs; inputs `title`, `gates`, `needs` (default `{}`) and `strict-results`
-(default `false`) as in report.yml. Needs
+What `report.yml` runs; inputs `title`, `gates`, `needs` (default `{}`), `strict-results`
+(default `false`) and `required-results` as in report.yml. Needs
 `actions: read` to list and download the run's artifacts. It lists them through the REST API,
 takes each name from the latest attempt (see [Re-runs](#the-report-job)), and downloads each
 through the REST API into `<dir>/<artifact>/`, checking it against the listed digest.
@@ -1226,7 +1257,8 @@ checks that it is not in a container). `selftest-level-extras.yml` runs on pull 
 builds `examples/image` twice in a fresh cache scope on two runners and checks the second got the
 first one's layer, calls node.yml with every image input and `artifacts` and once without them,
 keeps files from a level that fails on purpose, and checks exactly the expected `files-*`
-artifacts exist. `selftest-single.yml` runs on pull requests with only the Python example's unit
+artifacts exist. `selftest-results.yml` runs on pull requests: files passed from one call to the
+next, and reports that must pass or fail for `required-results`. `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail

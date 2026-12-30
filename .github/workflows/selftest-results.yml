@@ -1,0 +1,125 @@
+name: Selftest inputs and required results
+
+# download-artifacts of cpp.yml (in a container) and python.yml, and required-results of the report:
+# results that are missing, or hold no test, must fail it.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-results-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # Two artifacts, files-made-unit and files-made-integration. The integration level reports no test,
+  # which passes without strict-results.
+  made:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: made
+      working-directory: examples/cpp
+      artifacts: made-*.txt
+      unit: >-
+        echo unit > made-unit.txt &&
+        echo '<testsuite name="made"><testcase name="one"/></testsuite>' > "$CI_RESULTS_DIR/junit.xml"
+      integration: echo integration > made-integration.txt
+
+  # In a container, where the runner's directories have other paths, and before the setup.
+  used-cpp:
+    needs: made
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: used-cpp
+      container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      download-artifacts: |
+        files-made-*
+        files-nobody-made
+      setup: test "$(cat "$CI_INPUTS_DIR/made-unit.txt")" = unit
+      unit: >-
+        test "$(cat "$CI_INPUTS_DIR/made-integration.txt")" = integration &&
+        echo '<testsuite name="used"><testcase name="one"/></testsuite>' > "$CI_RESULTS_DIR/junit.xml"
+
+  # A single name, and one that matches nothing.
+  used-python:
+    needs: made
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: used-python
+      working-directory: examples/python
+      source: example
+      install: test "$(ls "$CI_INPUTS_DIR")" = made-unit.txt
+      download-artifacts: files-made-unit
+      unit: tests/unit
+      lint: ""
+      dependency-review: false
+
+  used-nothing:
+    needs: made
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: used-nothing
+      download-artifacts: files-nobody-made
+      unit: test -d "$CI_INPUTS_DIR" && test -z "$(ls "$CI_INPUTS_DIR")"
+
+  # Not named `report`, so its check is not mistaken for the required `report / CI passed`.
+  results-report:
+    needs: [made, used-cpp, used-python, used-nothing]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/report.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      title: Required results
+      required-results: |
+        ci-tests-unit-made-unit
+        ci-tests-unit-used-cpp-unit
+        ci-tests-unit-used-python-unit
+
+  # The same report, which passes without the missing names, must fail with them.
+  results-missing:
+    needs: [made, used-cpp, used-python, used-nothing]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Results nobody wrote, though the job that should have was only skipped
+        id: absent
+        continue-on-error: true
+        uses: ./actions/report
+        with:
+          title: Missing results (fails on purpose)
+          needs: '{"platforms": {"result": "skipped"}}'
+          required-results: |
+            ci-tests-unit-made-unit
+            ci-tests-integration-platform-x
+      - name: Results without a test
+        id: empty
+        continue-on-error: true
+        uses: ./actions/report
+        with:
+          title: Results without a test (fails on purpose)
+          required-results: ci-tests-integration-made-integration
+      - name: Check that they failed
+        env:
+          OUTCOMES: ${{ steps.absent.outcome }} ${{ steps.empty.outcome }}
+        run: |
+          test "$OUTCOMES" = "failure failure"
+          grep "the required test results 'ci-tests-integration-made-integration' hold no test case" "$RUNNER_TEMP/ci-report.md"
