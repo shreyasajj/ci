@@ -84,13 +84,14 @@ jobs:
       cache-restore-prefix: true
       unit: test ! -e store && test ! -e "$RUNNER_TEMP/more"
 
-  # The same steps by hand, because the jobs of cpp.yml cannot show the outputs: two jobs compile
-  # the example with ccache, the second from the first one's cache only.
+  # The same steps by hand, because the jobs of cpp.yml cannot show the outputs: three jobs
+  # compile the example with ccache, the second from the first one's cache only, and the third, which
+  # has another slot, too; that one also drops what it did not use.
   compiler-cache:
     strategy:
       max-parallel: 1
       matrix:
-        round: [1, 2]
+        round: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -107,6 +108,7 @@ jobs:
         uses: ./actions/compiler-cache
         with:
           name: selftest-${{ github.run_id }}-${{ github.run_attempt }}
+          slot: ${{ matrix.round == 3 && 'other' || 'first' }}
           key-files: examples/cpp/CMakeLists.txt
           save: always
       - name: Build
@@ -123,10 +125,28 @@ jobs:
           echo "round $ROUND: restored $HIT, $hits hits, $misses misses"
           if [ "$ROUND" = 1 ]; then
             test "$HIT $SAVE $hits" = "none true 0" && test "$misses" -gt 0
-          else
+          elif [ "$ROUND" = 2 ]; then
             # The same commit: an exact hit, which is not saved again.
             test "$HIT $SAVE $misses" = "exact false 0" && test "$hits" -gt 0
+          else
+            # The other slot's entry, to be saved as this one's own.
+            test "$HIT $SAVE $misses" = "prefix true 0" && test "$hits" -gt 0
           fi
+      # As cpp.yml does before it saves: what the last build used stays, what is old and unused goes.
+      - name: Drop old objects
+        if: matrix.round == 3
+        run: |
+          misses() { ccache --print-stats | awk '$1 == "cache_miss" { print $2 }'; }
+          echo 'int unused(void) { return 1; }' > "$RUNNER_TEMP/unused.c"
+          ccache cc -c "$RUNNER_TEMP/unused.c" -o "$RUNNER_TEMP/unused.o"
+          find "$CCACHE_DIR" -type f -exec touch -d '30 days ago' {} +
+          cmake --build build --clean-first
+          ccache --evict-older-than 7d
+          ccache --zero-stats
+          cmake --build build --clean-first
+          test "$(misses)" = 0
+          ccache cc -c "$RUNNER_TEMP/unused.c" -o "$RUNNER_TEMP/unused.o"
+          test "$(misses)" = 1
       - name: Save
         if: steps.compiler.outputs.save == 'true'
         uses: ./actions/cache-save

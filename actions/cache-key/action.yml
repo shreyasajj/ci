@@ -25,6 +25,11 @@ inputs:
   container:
     description: Image the job runs in, part of the key. Empty means the runner itself.
     default: ""
+  slot:
+    description: >-
+      Which of several jobs with the same ingredients this is, before the suffix in the key. With
+      restore-prefix its own newest entry comes first, then the newest of any job.
+    default: ""
   suffix:
     description: Last part of the key, such as a commit. It is not among the ingredients.
     default: ""
@@ -38,10 +43,10 @@ inputs:
     default: default-branch
 outputs:
   key:
-    description: The full key, <name>-<hash of the ingredients>[-<suffix>].
+    description: The full key, <name>-<hash of the ingredients>[-<slot>][-<suffix>].
     value: ${{ steps.plan.outputs.key }}
   restore-keys:
-    description: The key without its suffix with restore-prefix, else empty.
+    description: With restore-prefix, the key without its suffix, then without its slot; else empty.
     value: ${{ steps.plan.outputs.restore-keys }}
   save:
     description: '"true" when this run may save the entry.'
@@ -65,6 +70,7 @@ runs:
         COMMANDS: ${{ inputs.key-commands }}
         DIRECTORY: ${{ inputs.working-directory }}
         CONTAINER: ${{ inputs.container }}
+        SLOT: ${{ inputs.slot }}
         SUFFIX: ${{ inputs.suffix }}
         RESTORE_PREFIX: ${{ inputs.restore-prefix }}
         SAVE: ${{ inputs.save }}
@@ -72,5 +78,5 @@ runs:
       run: |
         python3 "$GITHUB_ACTION_PATH/../../scripts/cache_key.py" plan --name="$NAME" --paths="$PATHS" \
           --files="$FILES" --commands="$COMMANDS" --directory="$DIRECTORY" --container="$CONTAINER" \
-          --suffix="$SUFFIX" --restore-prefix="$RESTORE_PREFIX" --save="$SAVE" \
+          --slot="$SLOT" --suffix="$SUFFIX" --restore-prefix="$RESTORE_PREFIX" --save="$SAVE" \
           --default-branch="$DEFAULT_BRANCH"

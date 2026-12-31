@@ -376,6 +376,7 @@ jobs:
         with:
           tool: ${{ inputs.compiler-cache }}
           name: ${{ inputs.name }}
+          slot: unit
           key-files: ${{ inputs.cache-key-files }}
           key-commands: ${{ inputs.cache-key-commands }}
           working-directory: ${{ inputs.working-directory }}
@@ -417,7 +418,14 @@ jobs:
           isolate: "true"
       - name: Compiler cache statistics
         if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
-        run: ccache --show-stats --verbose
+        env:
+          SAVE: ${{ steps.compiler.outputs.save }}
+        # What no run used for a week is not saved again; else the entry would grow to its limit.
+        run: |
+          ccache --show-stats --verbose
+          if [ "$SAVE" = true ] && ! ccache --evict-older-than 7d; then
+            echo "::warning::ccache could not drop its old objects, so they are saved again"
+          fi
       # Only after passing tests, and only where cache-save allows it.
       - name: Save the cache
         if: steps.cache.outputs.save == 'true'
@@ -520,6 +528,7 @@ jobs:
         with:
           tool: ${{ inputs.compiler-cache }}
           name: ${{ inputs.name }}
+          slot: component
           key-files: ${{ inputs.cache-key-files }}
           key-commands: ${{ inputs.cache-key-commands }}
           working-directory: ${{ inputs.working-directory }}
@@ -550,7 +559,14 @@ jobs:
           isolate: "true"
       - name: Compiler cache statistics
         if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
-        run: ccache --show-stats --verbose
+        env:
+          SAVE: ${{ steps.compiler.outputs.save }}
+        # What no run used for a week is not saved again; else the entry would grow to its limit.
+        run: |
+          ccache --show-stats --verbose
+          if [ "$SAVE" = true ] && ! ccache --evict-older-than 7d; then
+            echo "::warning::ccache could not drop its old objects, so they are saved again"
+          fi
       # Only after passing tests, and only where cache-save allows it.
       - name: Save the cache
         if: steps.cache.outputs.save == 'true'
@@ -648,6 +664,7 @@ jobs:
         with:
           tool: ${{ inputs.compiler-cache }}
           name: ${{ inputs.name }}
+          slot: integration
           key-files: ${{ inputs.cache-key-files }}
           key-commands: ${{ inputs.cache-key-commands }}
           working-directory: ${{ inputs.working-directory }}
@@ -664,7 +681,14 @@ jobs:
           expected: ${{ inputs.expected-integration }}
       - name: Compiler cache statistics
         if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
-        run: ccache --show-stats --verbose
+        env:
+          SAVE: ${{ steps.compiler.outputs.save }}
+        # What no run used for a week is not saved again; else the entry would grow to its limit.
+        run: |
+          ccache --show-stats --verbose
+          if [ "$SAVE" = true ] && ! ccache --evict-older-than 7d; then
+            echo "::warning::ccache could not drop its old objects, so they are saved again"
+          fi
       # Only after passing tests, and only where cache-save allows it.
       - name: Save the cache
         if: steps.cache.outputs.save == 'true'

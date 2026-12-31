@@ -243,6 +243,10 @@ between runs:
   `cache-key-commands`; the job summary lists them. They are stored with the content, and restored
   content made from anything else is deleted, after which the job goes on as without a cache.
   `cache-restore-prefix` also accepts an entry with another suffix, never one with another hash.
+- **ccache's entries** are one per call (`name`) and job, because only the first job to finish can
+  save a key. A job without an entry of its own starts from the newest of the call's other jobs with
+  the same hash. Before saving, objects that no saved run used for 7 days are dropped, so an entry
+  stays near the size of the builds of a week, and at most 1 GB.
 - **Only the default branch saves**: its pushes, schedules and manual runs. Every branch can restore
   what it saved, so a pull request must not be able to write it, and doesn't. `cache-save: never`
   turns saving off; `always` is for testing the cache itself.
@@ -252,6 +256,11 @@ between runs:
 - **Releases use none of it.** There is no such input on any job that builds what is released, and a
   hand-written one must not add a cache. `workflow-policy: true` (cpp.yml, python.yml) or the
   [workflow-policy](#workflow-policy) action checks that.
+
+ccache 4.9 (Ubuntu 24.04) does not know `-fprofile-update=atomic` and compiles such files every time.
+With `CCACHE_IGNOREOPTIONS=-fprofile-update=atomic` in the input `env` it caches
+them, and still passes the option to the compiler; don't change the option without changing a file in
+`cache-key-files`.
 
 GitHub keeps 10 GB per repository and drops entries unused for 7 days. To make a bad entry
 unreachable, change `cache-key`.
@@ -1067,11 +1076,13 @@ Checks the `combine-levels` input for the language workflows: inputs `levels`, `
 What the [cache inputs](#caches) run, for hand-written test jobs. `cache-restore` computes the key
 (`cache-key` does only that), restores the entry and checks it; its outputs `key`, `paths` and
 `ingredients` go to `cache-save` after the work, when its output `save` is `"true"`. `compiler-cache`
-sets ccache up and has the same outputs.
+sets ccache up and has the same outputs; run `ccache --evict-older-than 7d` before `cache-save`, or
+the entry grows with every save.
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `name`, `paths` | required (`compiler-cache`: only `name`, optional) | As `cache-key` and `cache-paths` of cpp.yml. |
+| `slot` | `""` | Which of several jobs with the same ingredients this is: each saves entries of its own, and with `restore-prefix` one without any starts from the newest of the others. |
 | `key-files`, `key-commands`, `suffix`, `restore-prefix`, `save` | as in cpp.yml | As the `cache-` inputs of cpp.yml. `compiler-cache` has no `suffix` and `restore-prefix`: it uses the commit and always takes the newest entry. |
 | `working-directory`, `container` | `.`, `""` | Directory the commands run in; image of the job, part of the key. |
 

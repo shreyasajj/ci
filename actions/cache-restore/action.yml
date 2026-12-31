@@ -25,6 +25,11 @@ inputs:
   container:
     description: Image the job runs in, part of the key. Empty means the runner itself.
     default: ""
+  slot:
+    description: >-
+      Which of several jobs with the same ingredients this is, before the suffix in the key. With
+      restore-prefix its own newest entry comes first, then the newest of any job.
+    default: ""
   suffix:
     description: Last part of the key, such as a commit. It is not among the ingredients.
     default: ""
@@ -38,7 +43,7 @@ inputs:
     default: default-branch
 outputs:
   hit:
-    description: '"exact", "prefix" (only the suffix differs) or "none".'
+    description: '"exact", "prefix" (only the suffix, or the slot, differs) or "none".'
     value: >-
       ${{ steps.check.outputs.kept != 'true' && 'none'
       || steps.restore.outputs.cache-hit == 'true' && 'exact' || 'prefix' }}
@@ -67,6 +72,7 @@ runs:
         key-commands: ${{ inputs.key-commands }}
         working-directory: ${{ inputs.working-directory }}
         container: ${{ inputs.container }}
+        slot: ${{ inputs.slot }}
         suffix: ${{ inputs.suffix }}
         restore-prefix: ${{ inputs.restore-prefix }}
         save: ${{ inputs.save }}

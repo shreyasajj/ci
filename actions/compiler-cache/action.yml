@@ -9,6 +9,11 @@ inputs:
   name:
     description: Name of the build configuration, part of the key.
     default: ""
+  slot:
+    description: >-
+      Which of several jobs with the same name and compiler this is. Each saves entries of its own,
+      and starts from the newest of any job while it has none.
+    default: ""
   key-files:
     description: As in actions/cache-restore, such as the file with the compiler flags.
     default: ""
@@ -93,6 +98,7 @@ runs:
         key-commands: ${{ steps.setup.outputs.commands }}
         working-directory: ${{ inputs.working-directory }}
         container: ${{ inputs.container }}
+        slot: ${{ inputs.slot }}
         suffix: ${{ github.sha }}
         restore-prefix: "true"
         save: ${{ inputs.save }}
