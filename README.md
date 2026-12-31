@@ -245,7 +245,8 @@ between runs:
   `cache-restore-prefix` also accepts an entry with another suffix, never one with another hash.
 - **ccache's entries** are one per call (`name`) and job, because only the first job to finish can
   save a key. A job without an entry of its own starts from the newest of the call's other jobs with
-  the same hash. Before saving, objects that no saved run used for 7 days are dropped, so an entry
+  the same hash, which may not help: a job that combines levels and one that doesn't can compile with
+  other hashes. Before saving, objects that no saved run used for 7 days are dropped, so an entry
   stays near the size of the builds of a week, and at most 1 GB.
 - **Only the default branch saves**: its pushes, schedules and manual runs. Every branch can restore
   what it saved, so a pull request must not be able to write it, and doesn't. `cache-save: never`
