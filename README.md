@@ -1252,7 +1252,8 @@ Order: first what has not passed for `max_age_days`, then what never ran, then t
 target that left the matrix is listed once more as `retired`. A test can say what it tested in a JUnit
 property `versions`. When GitHub doesn't answer, the run fails rather than counting everything as never
 run. Outputs of `select`: those of change-plan without `classes`, with an empty `select`, and `source`
-(`state`, `results` or `none`: what the last tests are known from).
+(`state`, `results` or `none`: what the last tests are known from) with `state-run`, the id of the run
+whose state it is.
 
 ### level-image
 
