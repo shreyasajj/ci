@@ -395,6 +395,53 @@ def test_release_artifacts_through_a_workflow_of_the_repository():
     assert len(found) == 1 and found[0].startswith("package.yml:") and "job files uploads" in found[0]
 
 
+MANUAL = "    if: github.event_name == 'workflow_dispatch'\n"
+PUSH = "    if: github.event_name == 'push' && github.ref_name == 'main'\n"
+
+
+@pytest.mark.parametrize(
+    ("dry", "version", "publish", "allowed"),
+    [
+        # A trial of the release build, in runs that never publish.
+        (MANUAL, PUSH, "    if: needs.version.outputs.release == 'true'\n", True),
+        ("    if: ${{ github.event_name == 'workflow_dispatch' && inputs.x }}\n", PUSH, "", True),
+        (MANUAL, "", PUSH, True),
+        (MANUAL, "", PUSH.replace("if: ", "if: always() && "), True),
+        # Runs that may publish too.
+        ("", PUSH, "", False),
+        (PUSH, PUSH, "", False),
+        (MANUAL, "", "", False),
+        (MANUAL, MANUAL, "", False),
+        # Conditions that do not limit the event, or a publish that a skipped job does not stop.
+        (MANUAL.replace("\n", " || inputs.x\n"), PUSH, "", False),
+        (
+            "    if: ${{ !(inputs.x && github.event_name == 'workflow_dispatch' && inputs.y) }}\n",
+            PUSH,
+            "",
+            False,
+        ),
+        (MANUAL, PUSH, "    if: always()\n", False),
+        (MANUAL, PUSH, "    if: ${{ !cancelled() }}\n", False),
+    ],
+)
+def test_a_dry_run_that_can_never_publish(dry, version, publish, allowed):
+    upload = f"uses: actions/upload-artifact@{SHA}\n        with:\n          name: release-dry-run"
+    text = (
+        job("version", "run: make version", extra=version)
+        + job("trial", upload, extra=dry)
+        + job("build", "run: make", extra="    needs: version\n")
+        + job("publish", "run: make publish", extra=f"    needs: [build, version]\n{publish}")
+    )
+    found = problems(text)
+    assert len(found) == (0 if allowed else 1)
+    assert all("job trial uploads release-dry-run" in problem for problem in found)
+
+
+def test_a_dry_run_without_a_publish_job_to_compare_with():
+    upload = f"uses: actions/upload-artifact@{SHA}\n        with:\n          name: release-x"
+    assert len(problems(job("trial", upload, extra=MANUAL))) == 1
+
+
 def test_the_caller_templates():
     templates = Path(__file__).parent.parent / "templates/callers"
     for path in templates.iterdir():

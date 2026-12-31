@@ -1104,7 +1104,9 @@ The required report:
 Releases and [caches](#caches):
 
 - `release-*` artifacts are uploaded by the job `build` only, or by a workflow of the repository that
-  only `build` calls.
+  only `build` calls. A job limited by its `if:` to another event than `publish` (such as a trial of
+  the release build with `if: github.event_name == 'workflow_dispatch'`, when releases come from
+  `push`) may too, because no run has both.
 - A release job uses no cache, no compiler cache and no artifact that is not a release job's own.
   Release jobs are `build`, `package`, `publish`, any job that uploads `release-*`, and the jobs of
   the repository's workflows that these call.

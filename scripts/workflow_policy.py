@@ -3,7 +3,8 @@
 - A workflow with a job `report` has no path filter, because a workflow that does not start leaves
   the required check waiting. The report runs always and needs every job with tests; no job it needs,
   directly or through another, hides a failure (`continue-on-error`, `|| true`).
-- Only the job `build`, or a workflow of the repository only `build` calls, uploads `release-*`.
+- Only the job `build`, or a workflow of the repository only `build` calls, uploads `release-*`. So
+  may a job for another event than the one `publish` is for: it is never in a run that releases.
 
 - A release job (build, package, publish, one that uploads a `release-*` artifact, and every job of
   a workflow of the repository such a job calls) uses no cache and no compiler cache, and downloads
@@ -46,6 +47,9 @@ TEST_LEVEL = re.compile(r"(?:^|/)actions/test-level(?:@|$)")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}")
 HIDDEN = re.compile(r"\|\|\s*(?:true|:)(?![\w./:-])")
 PATHS = r"[\"']?paths(?:-ignore)?[\"']?\s*:"
+EVENT = re.compile(r"github\.event_name == '(\w+)'")
+# What makes a job run although one it needs was skipped, or a condition hard to read.
+STATUS = re.compile(r"\b(?:always|cancelled|failure)\(\)")
 UNTRUSTED = re.compile(r"\b(pull_request_target|workflow_run)\b")
 
 
@@ -318,6 +322,30 @@ def from_build(job: Job, jobs: dict[str, list[Job]], seen: tuple[str, ...] = ())
     )
 
 
+def only_event(job: Job) -> str | None:
+    """The event the job's `if:` limits it to."""
+    condition = setting(job, "if")
+    if "||" in condition or re.search(r"!\s*\(", condition):
+        return None
+    terms = condition.removeprefix("${{").removesuffix("}}").split("&&")
+    return next((match[1] for term in terms if (match := EVENT.fullmatch(term.strip()))), None)
+
+
+def release_event(job: Job, file: list[Job]) -> str | None:
+    """The event the job is limited to, by itself or by a job whose skipping skips it too."""
+    if (event := only_event(job)) or STATUS.search(setting(job, "if")):
+        return event
+    before = [other for other in file if other.name in needs(job)]
+    return next((event for other in before if (event := release_event(other, file))), None)
+
+
+def never_released(job: Job, file: list[Job]) -> bool:
+    """Whether no run has both this job and the file's `publish`."""
+    event = only_event(job)
+    publish = next((release_event(other, file) for other in file if other.name == "publish"), None)
+    return event is not None and publish is not None and event != publish
+
+
 def check_release_uploads(job: Job, jobs: dict[str, list[Job]]) -> list[str]:
     """`release-*` from another job than `build`; also a name given to a workflow of the repository."""
     names = artifacts(job, "upload-artifact")
@@ -327,7 +355,9 @@ def check_release_uploads(job: Job, jobs: dict[str, list[Job]]) -> list[str]:
     return [
         f"{job.file}:{number}: job {job.name} uploads {name}: what is released comes from the job build"
         for number, name in names
-        if (name or "").startswith("release-") and not from_build(job, jobs)
+        if (name or "").startswith("release-")
+        and not from_build(job, jobs)
+        and not never_released(job, jobs[job.file])
     ]
 
 
