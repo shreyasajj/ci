@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "targets": [
+    {
+      "id": "fedora-45-kde",
+      "platform": "Fedora 45 KDE",
+      "image": "example.invalid/fedora-45-kde@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tags": [
+        "glibc",
+        "systemd",
+        "rpm"
+      ],
+      "method": "container-nested-kwin",
+      "interval_days": 1,
+      "max_age_days": 3
+    },
+    {
+      "id": "ubuntu-24.04-sdk",
+      "platform": "ubuntu-24.04-sdk",
+      "image": "example.invalid/ubuntu-24.04-sdk@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tags": [
+        "glibc",
+        "systemd",
+        "deb"
+      ],
+      "method": "container-nested-kwin",
+      "interval_days": 1,
+      "max_age_days": 3
+    },
+    {
+      "id": "alpine-3.25",
+      "platform": "alpine-3.25",
+      "image": "example.invalid/alpine-3.25@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tags": [
+        "musl",
+        "busybox",
+        "no-systemd",
+        "apk"
+      ],
+      "method": "container-nested-kwin",
+      "interval_days": 1,
+      "max_age_days": 3
+    },
+    {
+      "id": "unknown-fedora",
+      "platform": "unknown-fedora",
+      "image": "example.invalid/unknown-fedora@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tags": [
+        "glibc",
+        "systemd",
+        "rpm"
+      ],
+      "method": "container-nested-kwin",
+      "interval_days": 1,
+      "max_age_days": 3
+    },
+    {
+      "id": "debian-arm64",
+      "platform": "debian-arm64",
+      "image": "example.invalid/debian-arm64@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tags": [
+        "glibc",
+        "systemd",
+        "deb"
+      ],
+      "method": "container-nested-kwin",
+      "interval_days": 7,
+      "max_age_days": 14,
+      "runs-on": "ubuntu-24.04-arm"
+    },
+    {
+      "id": "television",
+      "tags": [
+        "glibc",
+        "systemd"
+      ],
+      "method": "real-device-only",
+      "evidence": "2026-12-20 by hand"
+    },
+    {
+      "id": "neon",
+      "tags": [
+        "glibc"
+      ],
+      "method": "container-nested-kwin",
+      "blocker": "the owner has not allowed the image"
+    }
+  ]
+}

@@ -108,6 +108,58 @@
     "type": "string",
     "default": "\"\""
    },
+   "download-artifacts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "combine-levels": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "setup-combined": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "runs-on": {
+    "type": "string",
+    "default": "ubuntu-latest"
+   },
+   "cache-paths": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "cache-key": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "cache-key-files": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "cache-key-commands": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "cache-key-suffix": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "cache-restore-prefix": {
+    "type": "boolean",
+    "default": "false"
+   },
+   "cache-save": {
+    "type": "string",
+    "default": "default-branch"
+   },
+   "compiler-cache": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "workflow-policy": {
+    "type": "boolean",
+    "default": "false"
+   },
    "timeout-minutes": {
     "type": "number",
     "default": "30"
@@ -399,6 +451,30 @@
     "type": "string",
     "default": "\"\""
    },
+   "download-artifacts": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "combine-levels": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "runs-on": {
+    "type": "string",
+    "default": "ubuntu-latest"
+   },
+   "pip-cache": {
+    "type": "boolean",
+    "default": "false"
+   },
+   "pip-cache-paths": {
+    "type": "string",
+    "default": "\"\""
+   },
+   "workflow-policy": {
+    "type": "boolean",
+    "default": "false"
+   },
    "timeout-minutes": {
     "type": "number",
     "default": "30"
@@ -420,9 +496,121 @@
    "strict-results": {
     "type": "boolean",
     "default": "false"
+   },
+   "required-results": {
+    "type": "string",
+    "default": "\"\""
    }
   },
   ".github/workflows/secret-scan.yml": {},
+  "actions/cache-key/action.yml": {
+   "name": {
+    "required": "true"
+   },
+   "paths": {
+    "required": "true"
+   },
+   "key-files": {
+    "default": "\"\""
+   },
+   "key-commands": {
+    "default": "\"\""
+   },
+   "working-directory": {
+    "default": "\".\""
+   },
+   "container": {
+    "default": "\"\""
+   },
+   "suffix": {
+    "default": "\"\""
+   },
+   "restore-prefix": {
+    "default": "\"false\""
+   },
+   "save": {
+    "default": "default-branch"
+   }
+  },
+  "actions/cache-restore/action.yml": {
+   "name": {
+    "required": "true"
+   },
+   "paths": {
+    "required": "true"
+   },
+   "key-files": {
+    "default": "\"\""
+   },
+   "key-commands": {
+    "default": "\"\""
+   },
+   "working-directory": {
+    "default": "\".\""
+   },
+   "container": {
+    "default": "\"\""
+   },
+   "suffix": {
+    "default": "\"\""
+   },
+   "restore-prefix": {
+    "default": "\"false\""
+   },
+   "save": {
+    "default": "default-branch"
+   }
+  },
+  "actions/cache-save/action.yml": {
+   "key": {
+    "required": "true"
+   },
+   "paths": {
+    "required": "true"
+   },
+   "ingredients": {
+    "required": "true"
+   }
+  },
+  "actions/combine-levels/action.yml": {
+   "levels": {
+    "required": "true"
+   },
+   "allowed": {
+    "required": "true"
+   },
+   "configured": {
+    "required": "true"
+   }
+  },
+  "actions/compiler-cache/action.yml": {
+   "tool": {
+    "default": "ccache"
+   },
+   "name": {
+    "default": "\"\""
+   },
+   "key-files": {
+    "default": "\"\""
+   },
+   "key-commands": {
+    "default": "\"\""
+   },
+   "working-directory": {
+    "default": "\".\""
+   },
+   "container": {
+    "default": "\"\""
+   },
+   "save": {
+    "default": "default-branch"
+   }
+  },
+  "actions/download-inputs/action.yml": {
+   "artifacts": {
+    "required": "true"
+   }
+  },
   "actions/elf-floor/action.yml": {
    "paths": {
     "required": "true"
@@ -580,6 +768,12 @@
    },
    "coverage-source": {
     "default": "\"\""
+   },
+   "pip-cache": {
+    "default": "\"false\""
+   },
+   "pip-cache-paths": {
+    "default": "\"\""
    }
   },
   "actions/release-artifacts/action.yml": {
@@ -599,6 +793,9 @@
    },
    "strict-results": {
     "default": "\"false\""
+   },
+   "required-results": {
+    "default": "\"\""
    }
   },
   "actions/run-checks/action.yml": {
@@ -636,6 +833,14 @@
    },
    "artifacts": {
     "default": "\"\""
+   },
+   "isolate": {
+    "default": "\"false\""
+   }
+  },
+  "actions/workflow-policy/action.yml": {
+   "directory": {
+    "default": ".github/workflows"
    }
   }
  },
@@ -661,36 +866,64 @@
   ".github/workflows/cpp.yml": {
    "lint": [
     "Bootstrap the container",
+    "Check combine-levels",
     "Check out",
     "Trust the checkout",
     "Set the job environment",
     "Set up",
     "Lint",
-    "Forbidden hosts"
+    "Forbidden hosts",
+    "Workflow policy"
    ],
    "unit": [
     "Bootstrap the container",
+    "Check combine-levels",
     "Check out",
     "Trust the checkout",
     "Set the job environment",
+    "Download the inputs",
+    "Set up the combined levels",
     "Set up",
-    "Unit tests"
+    "Restore the cache",
+    "Compiler cache",
+    "Unit tests",
+    "Component tests",
+    "Integration tests",
+    "Compiler cache statistics",
+    "Save the cache",
+    "Save the compiler cache"
    ],
    "component": [
     "Bootstrap the container",
+    "Check combine-levels",
     "Check out",
     "Trust the checkout",
     "Set the job environment",
+    "Download the inputs",
+    "Set up the combined levels",
     "Set up",
-    "Component tests"
+    "Restore the cache",
+    "Compiler cache",
+    "Component tests",
+    "Integration tests",
+    "Compiler cache statistics",
+    "Save the cache",
+    "Save the compiler cache"
    ],
    "integration": [
     "Bootstrap the container",
+    "Check combine-levels",
     "Check out",
     "Trust the checkout",
     "Set the job environment",
+    "Download the inputs",
     "Set up",
-    "Integration tests"
+    "Restore the cache",
+    "Compiler cache",
+    "Integration tests",
+    "Compiler cache statistics",
+    "Save the cache",
+    "Save the compiler cache"
    ]
   },
   ".github/workflows/dependabot-automerge.yml": {
@@ -773,26 +1006,42 @@
   },
   ".github/workflows/python.yml": {
    "lint": [
+    "Check combine-levels",
     "Check out",
+    "Download the inputs",
     "Set up",
     "Install ruff",
     "Lint",
-    "Forbidden hosts"
+    "Forbidden hosts",
+    "Workflow policy",
+    "Build the image",
+    "Unit tests",
+    "Component tests",
+    "Integration tests"
    ],
    "unit": [
+    "Check combine-levels",
     "Check out",
+    "Download the inputs",
     "Set up",
     "Build the image",
-    "Unit tests"
+    "Unit tests",
+    "Component tests",
+    "Integration tests"
    ],
    "component": [
+    "Check combine-levels",
     "Check out",
+    "Download the inputs",
     "Set up",
     "Build the image",
-    "Component tests"
+    "Component tests",
+    "Integration tests"
    ],
    "integration": [
+    "Check combine-levels",
     "Check out",
+    "Download the inputs",
     "Set up",
     "Build the image",
     "Integration tests"

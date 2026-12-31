@@ -1,0 +1,25 @@
+# Rules for actions/change-plan, as a caller has them in .github/ci-plan.toml. The selftest plans this
+# repository's own pull requests with them.
+schema = 1
+
+[classes.docs]
+paths = ["**/*.md", "LICENSE", ".gitignore"]
+plan = "none"
+
+[classes.code]
+paths = ["scripts/**", "actions/**", "tests/**", "examples/**", "templates/**", "pyproject.toml", "requirements-dev.*"]
+capabilities = ["shell", "libc"]
+
+[classes.ci]
+paths = [".github/**"]
+plan = "expand"
+
+[capabilities.shell]
+needs = [{ tags = ["dash"], select = "shell" }, { tags = ["busybox"], select = "shell" }]
+negative = ["missing-command"]
+
+[capabilities.libc]
+needs = [{ tags = ["glibc"], select = "libc" }, { tags = ["musl"], select = "libc" }]
+
+[tiers]
+pr = ["ubuntu-24.04", "alpine-3.25"]

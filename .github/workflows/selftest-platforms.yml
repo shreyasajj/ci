@@ -1,0 +1,206 @@
+name: Selftest platforms
+
+# actions/change-plan on this repository's own pull request, its platforms run through cpp.yml and
+# their results required by a report; and one round of actions/rotation. Started by hand on the
+# default branch, the second round must go on from the state the first one kept.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      legs: ${{ steps.plan.outputs.legs }}
+      required-results: ${{ steps.plan.outputs.required-results }}
+      none: ${{ steps.none.outputs.legs }}
+    steps:
+      # Without the history: the action fetches the commit it compares with.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Plan this change
+        id: plan
+        uses: ./actions/change-plan
+        with:
+          rules: examples/platforms/ci-plan.toml
+          targets: examples/platforms/matrix.json
+          check: "true"
+          force: alpine-3.25
+      - name: Check that the changed files were found
+        if: github.event_name == 'pull_request'
+        env:
+          CLASSES: ${{ steps.plan.outputs.classes }}
+        run: test -n "$CLASSES"
+      - name: Plan nothing
+        id: none
+        uses: ./actions/change-plan
+        with:
+          rules: examples/platforms/ci-plan.toml
+          targets: examples/platforms/matrix.json
+          mode: none
+          artifact: ci-plan-none
+      - name: A target that cannot run
+        id: blocked
+        continue-on-error: true
+        uses: ./actions/change-plan
+        with:
+          rules: examples/platforms/ci-plan.toml
+          targets: examples/platforms/matrix.json
+          force: television
+          artifact: ci-plan-blocked
+      - name: Check that it failed
+        env:
+          OUTCOME: ${{ steps.blocked.outcome }}
+        run: test "$OUTCOME" = failure
+
+  platforms:
+    needs: plan
+    if: needs.plan.outputs.legs != '0'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: platform-${{ matrix.id }}
+      container: ${{ matrix.image }}
+      bootstrap: &bootstrap >-
+        if command -v apk; then apk add --no-cache git python3 bash;
+        else apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3; fi
+      env: |
+        SELECT=${{ matrix.select }}
+      integration: &test >-
+        for name in $SELECT any; do echo "<testcase name=\"$name\"/>"; done > cases &&
+        echo "<testsuite name=\"platform\">$(cat cases)</testsuite>" > "$CI_RESULTS_DIR/junit.xml"
+
+  # A plan without platforms: the job is skipped, and the report accepts that.
+  no-platforms:
+    needs: plan
+    if: needs.plan.outputs.none != '0'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: no-platforms
+      unit: exit 1
+
+  # Not named `report`, so its check is not mistaken for the required `report / CI passed`.
+  platforms-report:
+    needs: [plan, platforms, no-platforms]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/report.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      title: Planned platforms
+      strict-results: true
+      required-results: ${{ needs.plan.outputs.required-results }}
+
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      matrix: ${{ steps.one.outputs.matrix }}
+      source: ${{ steps.turn.outputs.source }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the number of targets per run
+        uses: ./actions/rotation
+        with:
+          command: check
+          targets: examples/platforms/matrix.json
+          max-legs: "1"
+      - name: Whose turn it is
+        id: turn
+        uses: ./actions/rotation
+        with:
+          command: select
+          targets: examples/platforms/matrix.json
+      - name: One target
+        id: one
+        uses: ./actions/rotation
+        with:
+          command: select
+          targets: examples/platforms/matrix.json
+          target: ubuntu-24.04
+          result-name: ci-tests-integration-turn-{id}-integration
+
+  turn:
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: turn-${{ matrix.id }}
+      container: ${{ matrix.image }}
+      bootstrap: *bootstrap
+      integration: *test
+
+  record:
+    needs: [select, turn]
+    if: ${{ !cancelled() && needs.select.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record
+        uses: ./actions/rotation
+        with:
+          command: record
+          targets: examples/platforms/matrix.json
+          planned: ${{ needs.select.outputs.matrix }}
+          result-name: ci-tests-integration-turn-{id}-integration
+      - name: Check the state
+        run: |
+          python3 - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "rotation-state.json"), encoding="utf-8") as file:
+              entry = json.load(file)["targets"]["ubuntu-24.04"]
+          assert entry["last_run"]["result"] == "success", entry
+          assert entry["last_success"]["run"] == int(os.environ["GITHUB_RUN_ID"]), entry
+          PY
+      # A pull request's own state must not be believed.
+      - name: Select again
+        id: again
+        uses: ./actions/rotation
+        with:
+          command: select
+          targets: examples/platforms/matrix.json
+      - name: Check where the state came from
+        env:
+          SOURCE: ${{ steps.again.outputs.source }}
+          EXPECTED: >-
+            ${{ github.event_name == 'workflow_dispatch'
+            && github.ref_name == github.event.repository.default_branch
+            && 'state' || needs.select.outputs.source }}
+        run: test "$SOURCE" = "$EXPECTED"

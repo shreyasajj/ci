@@ -1,4 +1,4 @@
-"""Existing callers follow @latest, so what v1.6.1 offered must stay: every input with its type and
+"""Existing callers follow @latest, so what v1.9.0 offered must stay: every input with its type and
 default, every job, and every step in its order. New inputs must be optional."""
 
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from workflow_files import ROOT, inputs, job_names, jobs
 
-SNAPSHOT = json.loads((Path(__file__).parent / "fixtures/workflow_inputs/v1.6.1.json").read_text("utf-8"))
+SNAPSHOT = json.loads((Path(__file__).parent / "fixtures/workflow_inputs/v1.9.0.json").read_text("utf-8"))
 
 
 @pytest.mark.parametrize("path", SNAPSHOT["inputs"])

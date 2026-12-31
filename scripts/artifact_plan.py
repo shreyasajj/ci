@@ -110,7 +110,7 @@ Runner = Callable[..., subprocess.CompletedProcess]
 Sleeper = Callable[[float], None]
 
 
-def _fetch(command: list[str], archive: str, run: Runner, sleep: Sleeper) -> bool:
+def fetch(command: list[str], archive: str, run: Runner, sleep: Sleeper) -> bool:
     """Run `gh api` into archive, trying again after each of RETRY_DELAYS; whether it succeeded."""
     for delay in (*RETRY_DELAYS, None):
         with open(archive, "wb") as handle:
@@ -134,7 +134,7 @@ def download(
     with tempfile.TemporaryDirectory() as temp:
         archive = os.path.join(temp, "artifact.zip")
         url = f"repos/{repository}/actions/artifacts/{artifact.id}/zip"
-        if not _fetch(["gh", "api", url], archive, run, sleep):
+        if not fetch(["gh", "api", url], archive, run, sleep):
             return f"could not download {what}"
         with open(archive, "rb") as handle:
             digest = "sha256:" + hashlib.file_digest(handle, "sha256").hexdigest()
