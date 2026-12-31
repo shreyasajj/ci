@@ -119,7 +119,6 @@ jobs:
       actions: read
     outputs:
       matrix: ${{ steps.one.outputs.matrix }}
-      source: ${{ steps.turn.outputs.source }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +131,6 @@ jobs:
           targets: examples/platforms/matrix.json
           max-legs: "1"
       - name: Whose turn it is
-        id: turn
         uses: ./actions/rotation
         with:
           command: select
@@ -189,18 +187,26 @@ jobs:
           assert entry["last_run"]["result"] == "success", entry
           assert entry["last_success"]["run"] == int(os.environ["GITHUB_RUN_ID"]), entry
           PY
-      # A pull request's own state must not be believed.
+      # Started by hand on the default branch, the state this run has just kept is read. A pull request
+      # reads the default branch's, if there is one, and never its own; that one can appear, change or
+      # expire while this runs, so nothing else is expected of it.
       - name: Select again
         id: again
         uses: ./actions/rotation
         with:
           command: select
           targets: examples/platforms/matrix.json
-      - name: Check where the state came from
+      - name: Check whose state was read
         env:
-          SOURCE: ${{ steps.again.outputs.source }}
-          EXPECTED: >-
+          OWN: >-
             ${{ github.event_name == 'workflow_dispatch'
-            && github.ref_name == github.event.repository.default_branch
-            && 'state' || needs.select.outputs.source }}
-        run: test "$SOURCE" = "$EXPECTED"
+            && github.ref_name == github.event.repository.default_branch }}
+          SOURCE: ${{ steps.again.outputs.source }}
+          STATE_RUN: ${{ steps.again.outputs.state-run }}
+        run: |
+          echo "source $SOURCE, state of run $STATE_RUN, this run $GITHUB_RUN_ID"
+          if [ "$OWN" = true ]; then
+            test "$SOURCE $STATE_RUN" = "state $GITHUB_RUN_ID"
+          else
+            test "$STATE_RUN" != "$GITHUB_RUN_ID"
+          fi

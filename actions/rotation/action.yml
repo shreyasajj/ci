@@ -36,6 +36,9 @@ outputs:
   source:
     description: What the last tests are known from, state (the last run), results (recent runs) or none.
     value: ${{ steps.run.outputs.source }}
+  state-run:
+    description: The id of the run whose state that is; empty for the other sources.
+    value: ${{ steps.run.outputs.state-run }}
 runs:
   using: composite
   steps:

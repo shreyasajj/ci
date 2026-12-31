@@ -329,19 +329,22 @@ def read_results(
 
 def find_state(
     github: GitHub, targets: Mapping[str, Target], pattern: str, now: datetime
-) -> tuple[State, str]:
-    """The state to go on from, and where it is from: `state`, `results` or `none`."""
+) -> tuple[State, dict[str, str]]:
+    """The state to go on from, and where it is from: `state`, `results` or `none`, and the state's run."""
     for artifact in github.states():
         with tempfile.TemporaryDirectory() as temp:
+            run_id = artifact["workflow_run"]["id"]
             try:
-                return parse_state((github.files(artifact, temp) / FILE).read_text("utf-8")), "state"
+                state = parse_state((github.files(artifact, temp) / FILE).read_text("utf-8"))
+                return state, {"source": "state", "state-run": str(run_id)}
             except (OSError, ValueError) as error:
-                where = f"the {STATE} of run {artifact['workflow_run']['id']}"
-                print(f"::warning::rotation: {where} is damaged: {escape_data(str(error))}")
-    state: State = {}
+                print(
+                    f"::warning::rotation: the {STATE} of run {run_id} is damaged: {escape_data(str(error))}"
+                )
+    state = {}
     for run in github.recent_runs(now):
         state = update(state, read_results(github, run["id"], run["run_attempt"], targets, pattern), now)
-    return state, "results" if state else "none"
+    return state, {"source": "results" if state else "none", "state-run": ""}
 
 
 # The commands
@@ -418,16 +421,16 @@ def _publish(summary: str) -> None:
 
 
 def select(github: GitHub, targets: dict[str, Target], args: argparse.Namespace, now: datetime) -> int:
-    source = "none"
+    origin = {"source": "none", "state-run": ""}
     if args.target:
         target = _known(args.target, targets)
         if not target.runnable:
             raise TargetError(f"{target.id} cannot run: {target.blocked_by}")
         legs = [Leg(target, (), "asked for")]
     else:
-        state, source = find_state(github, targets, args.result_name, now)
+        state, origin = find_state(github, targets, args.result_name, now)
         legs = choose(targets, state, now, args.max_legs)
-    write_outputs(os.environ["GITHUB_OUTPUT"], outputs(legs, args.result_name) | {"source": source})
+    write_outputs(os.environ["GITHUB_OUTPUT"], outputs(legs, args.result_name) | origin)
     _publish(render_selection(legs, github.workflow))
     return 0
 
@@ -435,7 +438,7 @@ def select(github: GitHub, targets: dict[str, Target], args: argparse.Namespace,
 def record(github: GitHub, targets: dict[str, Target], args: argparse.Namespace, now: datetime) -> int:
     planned = _planned(args.planned, targets)
     run, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
-    state, source = find_state(github, targets, args.result_name, now)
+    state, origin = find_state(github, targets, args.result_name, now)
     results = {target.id: Result(now, run, attempt, "missing", target.method, "") for target in planned}
     wanted = {target.id: target for target in planned}
     results |= read_results(github, run, attempt, wanted, args.result_name)
@@ -447,7 +450,7 @@ def record(github: GitHub, targets: dict[str, Target], args: argparse.Namespace,
         if target.runnable or name in state
     }
     Path(FILE).write_text(write_state(known), encoding="utf-8")
-    write_outputs(os.environ["GITHUB_OUTPUT"], {"source": source, "state": str(Path(FILE).resolve())})
+    write_outputs(os.environ["GITHUB_OUTPUT"], origin | {"state": str(Path(FILE).resolve())})
     _publish(render_state(targets, known, retired, now))
     overdue = late(targets, known, now)
     for name in overdue:

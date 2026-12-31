@@ -21,6 +21,7 @@ from rotation import (
     update,
     write_state,
 )
+from workflow_files import ROOT
 
 NOW = datetime(2026, 12, 30, 3, 0, tzinfo=UTC)
 REPOSITORY = "owner/suite"
@@ -381,7 +382,7 @@ def selected():
 def test_select_on_a_first_night(github):
     matrix_file(target("b"), target("a"), target("tv", method="real-device-only"))
     assert command(github, "select") == 0
-    assert selected() == ["a", "b"] and output("source") == "none"
+    assert selected() == ["a", "b"] and output("source") == "none" and output("state-run") == ""
     summary = Path("summary").read_text()
     assert "| a | never run | `gh workflow run platforms.yml -f target=a` |" in summary
 
@@ -409,7 +410,7 @@ def test_select_reads_the_newest_state_it_can_believe(github):
     github.add(6, "rotation-state", empty, days=1, repository=2)
     github.add(6, "rotation-state", empty, days=1, expired=True)
     assert command(github, "select") == 0
-    assert selected() == ["b"] and output("source") == "state"
+    assert selected() == ["b"] and output("source") == "state" and output("state-run") == "2"
     # Branches and forks are left out without asking for their runs.
     assert not any(url.endswith(("/actions/runs/4", "/actions/runs/6")) for url in github.calls)
 
@@ -442,11 +443,36 @@ def test_without_a_state_the_results_of_recent_runs_count(github):
     github.add_run(3, days=20)
     github.add(3, name.format("c"), results(), days=20)
     assert command(github, "select") == 0
-    assert selected() == ["c", "d"] and output("source") == "results"
+    assert selected() == ["c", "d"] and output("source") == "results" and output("state-run") == ""
     assert command(github, "record", "--planned", '{"include":[]}') == 0
     state = json.loads(Path("rotation-state.json").read_text())["targets"]
     assert state["a"]["last_success"]["versions"] == "qt 6.12"
     assert (state["b"]["last_run"]["result"], state["b"]["last_success"]) == ("failure", None)
+
+
+@pytest.mark.parametrize(
+    ("own", "source", "state_run", "passes"),
+    [
+        # A pull request: whatever the default branch has, now or while this runs, but not its own.
+        ("false", "none", "", True),
+        ("false", "results", "", True),
+        ("false", "state", "49", True),
+        ("false", "state", "50", False),
+        # The default branch: the state this run has just kept, and nothing else.
+        ("true", "state", "50", True),
+        ("true", "state", "49", False),
+        ("true", "results", "", False),
+        ("true", "none", "", False),
+        ("true", "", "", False),
+    ],
+)
+def test_the_selftest_checks_whose_state_was_read(own, source, state_run, passes):
+    lines = (ROOT / ".github/workflows/selftest-platforms.yml").read_text("utf-8").splitlines()
+    step = lines[lines.index("      - name: Check whose state was read") :]
+    script = [line.strip() for line in step[step.index("        run: |") + 1 :]]
+    env = {"OWN": own, "SOURCE": source, "STATE_RUN": state_run, "GITHUB_RUN_ID": "50"}
+    done = subprocess.run(["bash", "-e", "-c", "\n".join(script)], env=env, check=False)
+    assert (done.returncode == 0) is passes
 
 
 def test_versions_come_from_any_readable_file(tmp_path):
