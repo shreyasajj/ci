@@ -1,0 +1,46 @@
+schema = 1
+
+[classes.docs]
+paths = ["docs/**", "**/*.md", "LICENSE"]
+plan = "none"
+
+[classes.fetch]
+paths = ["src/bigscreen_suite/fetch.py", "get.sh"]
+capabilities = ["integrity"]
+
+[classes.services]
+paths = ["src/bigscreen_suite/services/**"]
+capabilities = ["services-systemd", "services-supervisor"]
+
+[classes.shared]
+paths = ["src/bigscreen_suite/probe.py", "src/bigscreen_suite/install.py", "src/bigscreen_suite/state.py"]
+plan = "expand"
+
+[classes.toolchain]
+paths = ["pyproject.toml", "tests/platforms/images/**"]
+plan = "expand"
+
+[classes.packaging]
+paths = ["packaging/**", "versions.toml"]
+plan = "expand"
+
+[classes.ci]
+paths = [".github/**", "tests/platforms/matrix.json"]
+plan = "expand"
+
+[classes.unknown]
+plan = "expand"
+
+[capabilities.integrity]
+needs = [{ tags = ["glibc"], select = "integrity" }, { tags = ["musl", "busybox"], select = "integrity" }]
+negative = ["invalid-checksums", "truncated-download"]
+
+[capabilities.services-systemd]
+needs = [{ tags = ["systemd"], select = "services" }]
+
+[capabilities.services-supervisor]
+needs = [{ tags = ["no-systemd"], select = "services" }]
+negative = ["missed-night"]
+
+[tiers]
+pr = ["fedora-45-kde", "ubuntu-24.04-sdk", "alpine-3.25", "unknown-fedora"]

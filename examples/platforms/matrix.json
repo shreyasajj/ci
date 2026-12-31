@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": [
+    {
+      "id": "ubuntu-24.04",
+      "platform": "Ubuntu 24.04",
+      "image": "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391",
+      "tags": ["glibc", "dash"],
+      "method": "container",
+      "interval_days": 1,
+      "max_age_days": 365
+    },
+    {
+      "id": "alpine-3.25",
+      "platform": "Alpine 3.25",
+      "image": "alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e",
+      "tags": ["musl", "busybox"],
+      "method": "container",
+      "interval_days": 7,
+      "max_age_days": 365
+    },
+    {
+      "id": "television",
+      "tags": ["glibc"],
+      "method": "real-device-only",
+      "evidence": "tested by hand"
+    }
+  ]
+}

@@ -188,6 +188,94 @@ a tar file to keep them). A name that matches nothing is no error, so the comman
 what it can't do without. cpp.yml and python.yml have the input; hand-written jobs can use
 `actions/download-inputs` (input `artifacts`). Don't use it in a job that builds a release.
 
+### Testing on several platforms
+
+Two actions decide on which systems a repository's tests run. Both read one list of them, the
+platform matrix:
+
+```json
+{"schema": 1, "targets": [
+  {"id": "alpine-3.25", "platform": "Alpine 3.25", "image": "alpine:3.25@sha256:…",
+   "tags": ["musl", "busybox"], "method": "container", "interval_days": 7, "max_age_days": 14},
+  {"id": "television", "method": "real-device-only", "evidence": "2026-12-20 by hand"}
+]}
+```
+
+Only `id` is required; `runs-on` is `ubuntu-latest` if not given, and an image must have a digest. A
+target with a `blocker` (a text that says why), or with the method `real-device-only` or
+`not-available`, never gets a job.
+
+**Which platforms a change needs** is what [change-plan](#change-plan) answers, from rules such as:
+
+```toml
+schema = 1
+
+[classes.docs]
+paths = ["docs/**", "**/*.md"]
+plan = "none"                     # needs no platform
+
+[classes.packaging]
+paths = ["packaging/**"]
+plan = "expand"                   # needs all of tiers.pr, with every test selected
+
+[classes.fetch]
+paths = ["src/fetch.py"]
+capabilities = ["integrity"]
+
+[capabilities.integrity]          # one platform for each need: the first of tiers.pr with its tags
+needs = [{ tags = ["glibc"], select = "integrity" }, { tags = ["musl"], select = "integrity" }]
+negative = ["truncated-download"] # failure cases that go with it
+
+[tiers]
+pr = ["fedora-45", "alpine-3.25"]
+```
+
+A changed file takes every class it matches, a renamed one by both names. Doubt adds platforms, never
+removes them: a file of no class, a change of the rules or the matrix, and a run without a known
+difference (a manual run, a new branch) need all of `tiers.pr`. Rules that ask for something no
+platform of the tier has are an error.
+
+```yaml
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      legs: ${{ steps.plan.outputs.legs }}
+      required-results: ${{ steps.plan.outputs.required-results }}
+    steps:
+      - uses: actions/checkout@<commit> # with persist-credentials: false
+      - id: plan
+        uses: shreyasajj/ci/actions/change-plan@latest
+        with:
+          targets: tests/platforms/matrix.json
+  platforms:
+    needs: plan
+    if: needs.plan.outputs.legs != '0'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    uses: shreyasajj/ci/.github/workflows/cpp.yml@latest
+    with:
+      name: platform-${{ matrix.id }}
+      container: ${{ matrix.image }}
+      integration: sh tests/platforms/run "${{ matrix.select }}"
+  report:
+    needs: [ci, plan, platforms]
+    if: always()
+    # ... as before, with
+      required-results: ${{ needs.plan.outputs.required-results }}
+```
+
+The plan only adds jobs. Never put the repository's other tests behind it.
+
+**Every platform now and then** is what [rotation](#rotation) does in a scheduled workflow, whose jobs
+are `select`, the matrix as above, and `record`. The dates of the last tests are kept as the artifact
+`rotation-state` of that workflow, so it needs no write access; only its scheduled and manual runs on
+the default branch are believed. `record` fails when a target has not passed for more than its
+`max_age_days`. Give the workflow a concurrency group of its own that doesn't cancel.
+
 ### Several levels in one job
 
 By default each level has a job of its own, which sets up and builds for itself. When a level's own
@@ -1126,6 +1214,46 @@ them. Input `hosts`: newline list of full names; subdomains are other hosts, bec
 wildcards. Refused unless the run is manual or scheduled. Needs only `sh`, and root or `sudo`.
 Containers a test starts itself with `docker run` still reach the hosts.
 
+### change-plan
+
+The platforms a change is tested on (see [Testing on several platforms](#testing-on-several-platforms)).
+Needs a checkout and Python 3.11 or later; a missing base commit is fetched, which in a private
+repository needs `fetch-depth: 0` instead. The plan is kept as an artifact.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `targets` | required | The platform matrix, relative to the workspace. |
+| `rules` | `.github/ci-plan.toml` | The rules. When the change made them unreadable, those of the base commit, with every platform of `tiers.pr`. |
+| `mode` | `auto` | `auto`, `expand` (all of `tiers.pr`) or `none` (only `force`). |
+| `force` | `""` | Space-separated ids of targets to add, with every test selected. |
+| `check` | `"false"` | `"true"` also fails when a tracked file belongs to no class. |
+| `result-name` | `ci-tests-integration-platform-{id}-integration` | Test artifact each platform's job leaves: this one for `name: platform-<id>` and the integration level. |
+| `artifact` | `ci-plan` | Name of the artifact with `ci-plan.json`. |
+
+Outputs: `matrix` (`id`, `platform`, `image`, `runs-on`, `method`, `select` and `reason` of each job),
+`legs` (how many; GitHub refuses an empty matrix, so the job needs an `if` on it),
+`required-results` and `classes`.
+
+### rotation
+
+Tests on many platforms in turn (see [Testing on several platforms](#testing-on-several-platforms)).
+Needs a checkout, Python 3.11 or later and `actions: read`.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `command` | required | `select`: the targets whose turn it is. `record`: keep the results of this run and list every target. `check`: whether `max-legs` is enough, if it runs every night and every test passes; for lint. |
+| `targets` | required | The platform matrix. A target that can run needs `interval_days` and `max_age_days`. |
+| `max-legs` | `12` | The most targets of one run. |
+| `target` | `""` | `select`: only this one, whenever it last ran. |
+| `planned` | `""` | `record`: the `matrix` output of `select`. A target of it without results counts as failed. |
+| `result-name` | as change-plan | Test artifact each target's job leaves. |
+
+Order: first what has not passed for `max_age_days`, then what never ran, then the most overdue. A
+target that left the matrix is listed once more as `retired`. A test can say what it tested in a JUnit
+property `versions`. When GitHub doesn't answer, the run fails rather than counting everything as never
+run. Outputs of `select`: those of change-plan without `classes`, with an empty `select`, and `source`
+(`state`, `results` or `none`: what the last tests are known from).
+
 ### level-image
 
 Builds a Docker image with a GitHub Actions layer cache and loads it into the runner's docker
@@ -1297,7 +1425,10 @@ builds `examples/image` twice in a fresh cache scope on two runners and checks t
 first one's layer, calls node.yml with every image input and `artifacts` and once without them,
 keeps files from a level that fails on purpose, and checks exactly the expected `files-*`
 artifacts exist. `selftest-results.yml` runs on pull requests: files passed from one call to the
-next, and reports that must pass or fail for `required-results`. `selftest-single.yml` runs on pull requests with only the Python example's unit
+next, and reports that must pass or fail for `required-results`. `selftest-platforms.yml` runs on pull requests: it plans the pull
+request with `examples/platforms`, tests on what it planned, and does one round of the rotation;
+started by hand on the default branch, the rotation must go on from its own state.
+`selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail

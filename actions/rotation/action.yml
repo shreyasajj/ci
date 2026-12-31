@@ -1,0 +1,66 @@
+name: Rotation
+description: >-
+  Test on many platforms in turn. select picks the targets whose turn it is, record keeps when each
+  was last tested and fails when one was not for too long, and check tells whether the number of
+  targets per run is enough. Needs a checkout, Python 3.11 or later and, except for check, the
+  permission actions: read.
+inputs:
+  command:
+    description: select, record or check.
+    required: true
+  targets:
+    description: The platform matrix (JSON), relative to the workspace.
+    required: true
+  max-legs:
+    description: The most targets of one run.
+    default: "12"
+  target:
+    description: For select, the id of the only target to test, whenever it last ran.
+    default: ""
+  planned:
+    description: For record, the matrix output of select.
+    default: ""
+  result-name:
+    description: Name of the test artifact each target's job leaves, with {id} for the target.
+    default: ci-tests-integration-platform-{id}-integration
+outputs:
+  matrix:
+    description: 'Of select: the jobs as {"include": [{id, platform, image, runs-on, method, select, reason}]}.'
+    value: ${{ steps.run.outputs.matrix }}
+  legs:
+    description: Of select, how many there are. GitHub refuses an empty matrix, so the job needs `if` on this.
+    value: ${{ steps.run.outputs.legs }}
+  required-results:
+    description: Of select, the newline list of the test artifacts they must leave, for a report.
+    value: ${{ steps.run.outputs.required-results }}
+  source:
+    description: What the last tests are known from, state (the last run), results (recent runs) or none.
+    value: ${{ steps.run.outputs.source }}
+runs:
+  using: composite
+  steps:
+    - name: Run
+      id: run
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        COMMAND: ${{ inputs.command }}
+        TARGETS: ${{ inputs.targets }}
+        MAX_LEGS: ${{ inputs.max-legs }}
+        TARGET: ${{ inputs.target }}
+        PLANNED: ${{ inputs.planned }}
+        RESULT_NAME: ${{ inputs.result-name }}
+      run: |
+        cd "$RUNNER_TEMP"
+        python3 "$GITHUB_ACTION_PATH/../../scripts/rotation.py" --targets="$GITHUB_WORKSPACE/$TARGETS" \
+          --max-legs="$MAX_LEGS" --target="$TARGET" --planned="$PLANNED" --result-name="$RESULT_NAME" \
+          -- "$COMMAND"
+    # Also when a target was not tested for too long: the next run goes on from this.
+    - name: Keep the state
+      if: ${{ !cancelled() && steps.run.outputs.state != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: rotation-state
+        path: ${{ steps.run.outputs.state }}
+        retention-days: 90
+        if-no-files-found: error
