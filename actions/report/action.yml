@@ -76,7 +76,7 @@ runs:
       id: merge-unit
       continue-on-error: true
       if: hashFiles('.ci-report/coverage-in/ci-coverage-unit-*/*') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
+      uses: danielpalme/ReportGenerator-GitHub-Action@9535cb1281eb2ecd399e00e357c7edeaab0403a7 # v5.6.4
       with:
         reports: .ci-report/coverage-in/ci-coverage-unit-*/*
         sourcedirs: ${{ github.workspace }}
@@ -88,7 +88,7 @@ runs:
       id: merge-component
       continue-on-error: true
       if: hashFiles('.ci-report/coverage-in/ci-coverage-component-*/*') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
+      uses: danielpalme/ReportGenerator-GitHub-Action@9535cb1281eb2ecd399e00e357c7edeaab0403a7 # v5.6.4
       with:
         reports: .ci-report/coverage-in/ci-coverage-component-*/*
         sourcedirs: ${{ github.workspace }}
@@ -100,7 +100,7 @@ runs:
       id: merge-integration
       continue-on-error: true
       if: hashFiles('.ci-report/coverage-in/ci-coverage-integration-*/*') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
+      uses: danielpalme/ReportGenerator-GitHub-Action@9535cb1281eb2ecd399e00e357c7edeaab0403a7 # v5.6.4
       with:
         reports: .ci-report/coverage-in/ci-coverage-integration-*/*
         sourcedirs: ${{ github.workspace }}
@@ -112,7 +112,7 @@ runs:
       id: merge-combined
       continue-on-error: true
       if: hashFiles('.ci-report/coverage-in/*/*') != ''
-      uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
+      uses: danielpalme/ReportGenerator-GitHub-Action@9535cb1281eb2ecd399e00e357c7edeaab0403a7 # v5.6.4
       with:
         reports: .ci-report/coverage-in/*/*
         sourcedirs: ${{ github.workspace }}
@@ -125,7 +125,7 @@ runs:
         steps.merge-unit.outcome == 'failure' || steps.merge-component.outcome == 'failure' ||
         steps.merge-integration.outcome == 'failure' || steps.merge-combined.outcome == 'failure'
       continue-on-error: true
-      uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
+      uses: danielpalme/ReportGenerator-GitHub-Action@9535cb1281eb2ecd399e00e357c7edeaab0403a7 # v5.6.4
       with:
         reports: .ci-report/coverage-in/*/*
         sourcedirs: ${{ github.workspace }}
