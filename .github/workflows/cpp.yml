@@ -141,6 +141,12 @@ on:
           setup-component and setup-integration are not used there.
         type: string
         default: ""
+      blackhole-hosts:
+        description: >-
+          Newline list of full host names (subdomains are other hosts) that every job cannot reach,
+          for outage drills. Refused unless the run is manual or scheduled. Empty means none.
+        type: string
+        default: ""
       runs-on:
         description: Runner label of every job, such as ubuntu-24.04-arm.
         type: string
@@ -193,8 +199,9 @@ on:
         default: ""
       workflow-policy:
         description: >-
-          Also check in the lint job that no release job of this repository uses a cache or another
-          job's files and that only the default branch saves caches (actions/workflow-policy).
+          Also check this repository's workflows in the lint job: a required report that nothing can
+          skip or fool, releases from the job build without caches or other jobs' files, and caches
+          only the default branch saves (actions/workflow-policy).
         type: boolean
         default: false
       timeout-minutes:
@@ -226,6 +233,11 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
@@ -295,6 +307,11 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
@@ -359,6 +376,7 @@ jobs:
         with:
           tool: ${{ inputs.compiler-cache }}
           name: ${{ inputs.name }}
+          slot: unit
           key-files: ${{ inputs.cache-key-files }}
           key-commands: ${{ inputs.cache-key-commands }}
           working-directory: ${{ inputs.working-directory }}
@@ -400,7 +418,14 @@ jobs:
           isolate: "true"
       - name: Compiler cache statistics
         if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
-        run: ccache --show-stats --verbose
+        env:
+          SAVE: ${{ steps.compiler.outputs.save }}
+        # What no run used for a week is not saved again; else the entry would grow to its limit.
+        run: |
+          ccache --show-stats --verbose
+          if [ "$SAVE" = true ] && ! ccache --evict-older-than 7d; then
+            echo "::warning::ccache could not drop its old objects, so they are saved again"
+          fi
       # Only after passing tests, and only where cache-save allows it.
       - name: Save the cache
         if: steps.cache.outputs.save == 'true'
@@ -434,6 +459,11 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
@@ -498,6 +528,7 @@ jobs:
         with:
           tool: ${{ inputs.compiler-cache }}
           name: ${{ inputs.name }}
+          slot: component
           key-files: ${{ inputs.cache-key-files }}
           key-commands: ${{ inputs.cache-key-commands }}
           working-directory: ${{ inputs.working-directory }}
@@ -528,7 +559,14 @@ jobs:
           isolate: "true"
       - name: Compiler cache statistics
         if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
-        run: ccache --show-stats --verbose
+        env:
+          SAVE: ${{ steps.compiler.outputs.save }}
+        # What no run used for a week is not saved again; else the entry would grow to its limit.
+        run: |
+          ccache --show-stats --verbose
+          if [ "$SAVE" = true ] && ! ccache --evict-older-than 7d; then
+            echo "::warning::ccache could not drop its old objects, so they are saved again"
+          fi
       # Only after passing tests, and only where cache-save allows it.
       - name: Save the cache
         if: steps.cache.outputs.save == 'true'
@@ -562,6 +600,11 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
@@ -621,6 +664,7 @@ jobs:
         with:
           tool: ${{ inputs.compiler-cache }}
           name: ${{ inputs.name }}
+          slot: integration
           key-files: ${{ inputs.cache-key-files }}
           key-commands: ${{ inputs.cache-key-commands }}
           working-directory: ${{ inputs.working-directory }}
@@ -637,7 +681,14 @@ jobs:
           expected: ${{ inputs.expected-integration }}
       - name: Compiler cache statistics
         if: ${{ !cancelled() && steps.compiler.outputs.enabled == 'true' }}
-        run: ccache --show-stats --verbose
+        env:
+          SAVE: ${{ steps.compiler.outputs.save }}
+        # What no run used for a week is not saved again; else the entry would grow to its limit.
+        run: |
+          ccache --show-stats --verbose
+          if [ "$SAVE" = true ] && ! ccache --evict-older-than 7d; then
+            echo "::warning::ccache could not drop its old objects, so they are saved again"
+          fi
       # Only after passing tests, and only where cache-save allows it.
       - name: Save the cache
         if: steps.cache.outputs.save == 'true'

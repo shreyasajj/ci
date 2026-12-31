@@ -128,6 +128,12 @@ on:
           their own job. timeout-minutes is for the whole job. Empty means one job each.
         type: string
         default: ""
+      blackhole-hosts:
+        description: >-
+          Newline list of full host names (subdomains are other hosts) that the lint and level jobs cannot reach,
+          for outage drills. Refused unless the run is manual or scheduled. Empty means none.
+        type: string
+        default: ""
       runs-on:
         description: Runner label of the lint and level jobs, such as ubuntu-24.04-arm.
         type: string
@@ -146,8 +152,9 @@ on:
         default: ""
       workflow-policy:
         description: >-
-          Also check in the lint job that no release job of this repository uses a cache or another
-          job's files and that only the default branch saves caches (actions/workflow-policy).
+          Also check this repository's workflows in the lint job: a required report that nothing can
+          skip or fool, releases from the job build without caches or other jobs' files, and caches
+          only the default branch saves (actions/workflow-policy).
         type: boolean
         default: false
       timeout-minutes:
@@ -182,6 +189,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Check combine-levels
         if: inputs.combine-levels != ''
         uses: $/actions/combine-levels
@@ -312,6 +324,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Check combine-levels
         if: inputs.combine-levels != ''
         uses: $/actions/combine-levels
@@ -413,6 +430,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Check combine-levels
         if: inputs.combine-levels != ''
         uses: $/actions/combine-levels
@@ -500,6 +522,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      - name: Blackhole hosts
+        if: inputs.blackhole-hosts != ''
+        uses: $/actions/blackhole-hosts
+        with:
+          hosts: ${{ inputs.blackhole-hosts }}
       - name: Check combine-levels
         if: inputs.combine-levels != ''
         uses: $/actions/combine-levels

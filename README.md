@@ -331,6 +331,11 @@ between runs:
   `cache-key-commands`; the job summary lists them. They are stored with the content, and restored
   content made from anything else is deleted, after which the job goes on as without a cache.
   `cache-restore-prefix` also accepts an entry with another suffix, never one with another hash.
+- **ccache's entries** are one per call (`name`) and job, because only the first job to finish can
+  save a key. A job without an entry of its own starts from the newest of the call's other jobs with
+  the same hash, which may not help: a job that combines levels and one that doesn't can compile with
+  other hashes. Before saving, objects that no saved run used for 7 days are dropped, so an entry
+  stays near the size of the builds of a week, and at most 1 GB.
 - **Only the default branch saves**: its pushes, schedules and manual runs. Every branch can restore
   what it saved, so a pull request must not be able to write it, and doesn't. `cache-save: never`
   turns saving off; `always` is for testing the cache itself.
@@ -340,6 +345,11 @@ between runs:
 - **Releases use none of it.** There is no such input on any job that builds what is released, and a
   hand-written one must not add a cache. `workflow-policy: true` (cpp.yml, python.yml) or the
   [workflow-policy](#workflow-policy) action checks that.
+
+ccache 4.9 (Ubuntu 24.04) does not know `-fprofile-update=atomic` and compiles such files every time.
+With `CCACHE_IGNOREOPTIONS=-fprofile-update=atomic` in the input `env` it caches
+them, and still passes the option to the compiler; don't change the option without changing a file in
+`cache-key-files`.
 
 GitHub keeps 10 GB per repository and drops entries unused for 7 days. To make a bad entry
 unreachable, change `cache-key`.
@@ -940,6 +950,7 @@ Caller permissions: `contents: read`.
 | `artifacts` | `""` | Paths or globs, relative to `working-directory`, each level job uploads as `files-<id>` when its tests end, also on failure. Empty: nothing. |
 | `download-artifacts` | `""` | Newline list of names (`*` and `?` allowed) of artifacts of this run each level job downloads before its setup, merged into `$CI_INPUTS_DIR` (see [Passing files to a level](#passing-files-to-a-level)). Empty: none. |
 | `combine-levels` | `""` | Two or more of `lint unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
+| `blackhole-hosts` | `""` | Newline list of full host names the lint and level jobs cannot reach, for an outage drill (see [blackhole-hosts](#blackhole-hosts)). Refused unless the run is manual or scheduled. Empty: none. |
 | `runs-on` | `ubuntu-latest` | Runner label of the lint and level jobs, such as `ubuntu-24.04-arm`. |
 | `pip-cache` | `false` | Keep pip's downloads in a cache only the default branch saves (see [Caches](#caches)). Needs `pip-cache-paths`. |
 | `pip-cache-paths` | `""` | Newline list of globs, relative to the workspace, of the lock or requirements files: the cache's key. |
@@ -1014,6 +1025,7 @@ dependencies. Caller permissions: `contents: read`.
 | `download-artifacts` | `""` | Newline list of names (`*` and `?` allowed) of artifacts of this run each level job downloads before its setup, merged into `$CI_INPUTS_DIR` (see [Passing files to a level](#passing-files-to-a-level)). Empty: none. |
 | `combine-levels` | `""` | Two or more of `unit component integration`, space separated, that share one job (see [Several levels in one job](#several-levels-in-one-job)). Empty: one job each. |
 | `setup-combined` | `""` | Replaces `setup` in the job of `combine-levels` when not empty; the `setup-<level>` inputs are not used there. |
+| `blackhole-hosts` | `""` | Newline list of full host names the lint and level jobs cannot reach, for an outage drill (see [blackhole-hosts](#blackhole-hosts)). Refused unless the run is manual or scheduled. Empty: none. |
 | `runs-on` | `ubuntu-latest` | Runner label of every job, such as `ubuntu-24.04-arm`. |
 | `cache-paths` | `""` | Newline list of directories or files, relative to the workspace or starting with `$RUNNER_TEMP/`, each level job keeps between runs (see [Caches](#caches)). The first is a directory. Empty: no cache. |
 | `cache-key`, `cache-key-suffix` | `""` | First and last part of its key. `cache-key` is needed with `cache-paths`. |
@@ -1153,19 +1165,37 @@ Checks the `combine-levels` input for the language workflows: inputs `levels`, `
 What the [cache inputs](#caches) run, for hand-written test jobs. `cache-restore` computes the key
 (`cache-key` does only that), restores the entry and checks it; its outputs `key`, `paths` and
 `ingredients` go to `cache-save` after the work, when its output `save` is `"true"`. `compiler-cache`
-sets ccache up and has the same outputs.
+sets ccache up and has the same outputs; run `ccache --evict-older-than 7d` before `cache-save`, or
+the entry grows with every save.
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `name`, `paths` | required (`compiler-cache`: only `name`, optional) | As `cache-key` and `cache-paths` of cpp.yml. |
+| `slot` | `""` | Which of several jobs with the same ingredients this is: each saves entries of its own, and with `restore-prefix` one without any starts from the newest of the others. |
 | `key-files`, `key-commands`, `suffix`, `restore-prefix`, `save` | as in cpp.yml | As the `cache-` inputs of cpp.yml. `compiler-cache` has no `suffix` and `restore-prefix`: it uses the commit and always takes the newest entry. |
 | `working-directory`, `container` | `.`, `""` | Directory the commands run in; image of the job, part of the key. |
 
 ### workflow-policy
 
-Fails when a workflow of the repository breaks a rule that keeps [caches](#caches) out of releases.
-Needs a checkout and `python3`. Input `directory` (default `.github/workflows`).
+Fails when a workflow of the repository breaks one of these rules. Needs a checkout and `python3`.
+Input `directory` (default `.github/workflows`).
 
+The required report:
+
+- A workflow with a job `report` has no `paths` or `paths-ignore` on `push` or `pull_request`: when it
+  doesn't start, the required check never comes.
+- `report` has `if: always()` and nothing else, and needs every job of its file that runs tests (a call
+  of a language workflow, or a job with `test-level`, also in a workflow of the repository it calls).
+  Jobs after the report are left out.
+- No job the report needs, directly or through others, has `continue-on-error` or `|| true`. For a
+  step that may fail, say what happens then: `if ! command; then echo "…"; fi`.
+
+Releases and [caches](#caches):
+
+- `release-*` artifacts are uploaded by the job `build` only, or by a workflow of the repository that
+  only `build` calls. A job limited by its `if:` to another event than `publish` (such as a trial of
+  the release build with `if: github.event_name == 'workflow_dispatch'`, when releases come from
+  `push`) may too, because no run has both.
 - A release job uses no cache, no compiler cache and no artifact that is not a release job's own.
   Release jobs are `build`, `package`, `publish`, any job that uploads `release-*`, and the jobs of
   the repository's workflows that these call.
@@ -1173,7 +1203,16 @@ Needs a checkout and `python3`. Input `directory` (default `.github/workflows`).
   only with an `if:` on the default branch; no `cache-save: always`.
 - No `pull_request_target` and no `workflow_run` trigger.
 
-It reads the files as text and knows the usual block layout; a job it cannot read fails.
+It reads the files as text and knows the usual block layout; a job it cannot read fails. It doesn't
+look into scripts.
+
+### blackhole-hosts
+
+What the `blackhole-hosts` input of cpp.yml and python.yml runs, for hand-written jobs: points hosts at
+an address nothing answers on for the rest of the job, to show in an outage drill that it works without
+them. Input `hosts`: newline list of full names; subdomains are other hosts, because a hosts file has no
+wildcards. Refused unless the run is manual or scheduled. Needs only `sh`, and root or `sudo`.
+Containers a test starts itself with `docker run` still reach the hosts.
 
 ### change-plan
 
@@ -1394,7 +1433,9 @@ level, so its report has exactly one test and one coverage artifact, and checks 
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
-against `readelf` and `nm` on the runner's libraries. `selftest-part2.yml` runs on pull requests: the
+against `readelf` and `nm` on the runner's libraries, and `workflow-policy` on this repository, where
+two selftests break a rule on purpose. Started by hand, it also checks that `blackhole-hosts` cuts a
+host off; a pull request must refuse it. `selftest-part2.yml` runs on pull requests: the
 C++ and Python examples with `combine-levels`, where one level looks for what the other left behind,
 and a level after a failed one. `selftest-cache.yml` runs on pull requests: caches saved and restored
 under names of that run only, a compiler cache whose second build must be all hits, and what must be

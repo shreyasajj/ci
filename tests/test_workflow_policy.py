@@ -210,6 +210,245 @@ jobs:
     assert check({"x.yml": text}) == ["x.yml:9: release job build uses a cache: cache: x"]
 
 
+# The required report
+
+
+def ci(needs="[ci]", condition="    if: always()\n", extra="", on=None, **files):
+    text = f"""  ci:
+    uses: {SHARED}/cpp.yml@latest
+    with:
+      unit: sh run.sh
+  report:
+    needs: {needs}
+{condition}    uses: {SHARED}/report.yml@latest
+{extra}"""
+    text = workflow(text) if on is None else workflow(text, on=on)
+    return check({"ci.yml": text} | {f"{name}.yml": other for name, other in files.items()})
+
+
+@pytest.mark.parametrize(
+    "on",
+    [
+        "  pull_request:\n    paths: [src/**]\n",
+        "  pull_request:\n    paths:\n      - src/**\n",
+        "  push:\n    branches: [main]\n    paths-ignore: ['**.md']\n",
+        "  pull_request: {paths: [src/**]}\n",
+        "  pull_request:\n    'paths': [src/**]\n",
+    ],
+)
+def test_no_path_filter_on_a_workflow_with_a_report(on):
+    found = ci(on=on)
+    assert len(found) == 1 and "path filter" in found[0]
+    # Another workflow may have one.
+    other = workflow(job("a", "run: true"), on=on)
+    assert ci(other=other) == []
+
+
+def test_a_path_filter_in_one_line():
+    text = workflow(job("report", "run: true", extra="    if: always()\n"))
+    text = text.replace(
+        "on:\n  push:\n    branches: [main]\n  pull_request:\n", "on: {pull_request: {paths: [a]}}\n"
+    )
+    found = check({"ci.yml": text})
+    assert len(found) == 1 and "path filter" in found[0]
+
+
+def test_an_input_named_paths_is_no_filter():
+    on = "  pull_request:\n  workflow_dispatch:\n    inputs:\n      paths:\n        type: string\n"
+    assert ci(on=on) == []
+
+
+@pytest.mark.parametrize(
+    ("step", "message"),
+    [
+        ("continue-on-error: true\n        run: make", "continue-on-error"),
+        ("continue-on-error: ${{ matrix.x }}\n        run: make", "continue-on-error"),
+        ("run: make || true", "hides a failure"),
+        ("run: make ||true; x", "hides a failure"),
+        ("run: |\n          make || :\n          x", "hides a failure"),
+        ("run: (make || true) | tee log", "hides a failure"),
+    ],
+)
+def test_no_hidden_failure_in_a_required_job(step, message):
+    for name, needs in (("tests", "[ci, tests]"), ("first", "[ci, second]")):
+        second = f"  second:\n    needs: first\n    uses: {SHARED}/secret-scan.yml@latest\n"
+        found = ci(needs, extra=job(name, step) + second)
+        assert len(found) == 1 and message in found[0] and f"job {name}" in found[0], found
+    # A job the report does not wait for, and another workflow.
+    assert ci(extra=job("other", step), nightly=workflow(job("x", step))) == []
+
+
+def test_no_hidden_failure_of_a_whole_job():
+    found = ci("[ci, x]", extra=job("x", "run: true", extra="    continue-on-error: true\n"))
+    assert len(found) == 1 and "continue-on-error" in found[0]
+    assert ci("[ci, x]", extra=job("x", "run: true", extra="    continue-on-error: false\n")) == []
+
+
+def test_what_does_not_hide_a_failure():
+    steps = (
+        "run: test -e a || truestory",
+        "run: echo ${{ inputs.x || true }}",
+        "run: a || b # || true",
+        "run: true",
+        "continue-on-error: false\n        run: make",
+    )
+    assert ci("[ci, x]", extra=job("x", *steps)) == []
+
+
+def test_a_workflow_a_required_job_calls():
+    call = "  package:\n    uses: ./.github/workflows/files.yml\n"
+    called = workflow(job("a", "run: make || true"), on="  workflow_call:\n")
+    found = ci("[ci, package]", extra=call, files=called)
+    assert len(found) == 1 and found[0].startswith("files.yml:")
+    assert ci(extra=call, files=called) == []
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "",
+        "    if: success()\n",
+        "    if: ${{ !cancelled() }}\n",
+        "    if: always() && github.event_name == 'push'\n",
+        "    if: >-\n      always()\n      && github.actor != 'x'\n",
+    ],
+)
+def test_the_report_always_runs(condition):
+    found = ci(condition=condition)
+    assert len(found) == 1 and "if: always()" in found[0]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "    if: ${{ always() }}\n",
+        "    if: >-\n      always()\n",
+        '    if: "always()"\n',
+        "    if: ${{always()}}\n",
+    ],
+)
+def test_ways_to_say_always(condition):
+    assert ci(condition=condition) == []
+
+
+def test_a_condition_of_a_step_is_not_the_reports():
+    text = job("report", "if: always()\n        run: true")
+    found = check({"ci.yml": workflow(text)})
+    assert len(found) == 1 and "if: always()" in found[0]
+
+
+LEVEL = "uses: shreyasajj/ci/actions/test-level@latest\n        with:\n          level: unit"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"  other:\n    uses: {SHARED}/python.yml@latest\n",
+        f"  other:\n    uses: {SHARED}/node.yml@{SHA} # v1\n",
+        f'  other:\n    uses: "{SHARED}/gradle.yml@latest"\n',
+        job("other", LEVEL),
+        "  other:\n    uses: ./.github/workflows/cross.yml\n",
+    ],
+)
+def test_the_report_needs_every_job_with_tests(text):
+    cross = workflow(job("cases", LEVEL), on="  workflow_call:\n")
+    found = ci(extra=text, cross=cross)
+    assert len(found) == 1 and "does not need other" in found[0]
+    for needs in (
+        "[ci, other]",
+        "\n      - ci\n      - other",
+        "\n    - other\n    - ci",
+        "[ci,\n      other]",
+    ):
+        assert ci(needs, extra=text, cross=cross) == [], needs
+    # After the report there is nothing to need.
+    after = text.replace("  other:\n", "  other:\n    needs: build\n")
+    assert ci(extra=job("build", "run: true", extra="    needs: report\n") + after, cross=cross) == []
+
+
+def test_a_single_need_and_none():
+    assert ci("ci") == []
+    text = f"  report:\n    if: always()\n    uses: {SHARED}/report.yml@latest\n"
+    assert check({"ci.yml": workflow(text)}) == []
+
+
+# What is released comes from the job build
+
+
+def test_release_artifacts_are_built_by_build():
+    upload = f"uses: actions/upload-artifact@{SHA}\n        with:\n          name: release-x"
+    assert problems(job("build", upload)) == []
+    for name in ("package", "assets"):
+        found = problems(job(name, upload))
+        assert len(found) == 1 and f"job {name} uploads release-x" in found[0]
+
+
+def test_release_artifacts_through_a_workflow_of_the_repository():
+    call = "    uses: ./.github/workflows/package.yml\n    with:\n      artifact: release-files\n"
+    assert problems(f"  build:\n{call}", package=PACKAGE) == []
+    found = problems(f"  package:\n{call}", package=PACKAGE)
+    assert len(found) == 1 and "job package uploads release-files" in found[0]
+    fixed = PACKAGE.replace("${{ inputs.artifact }}", "release-fixed")
+    assert problems(f"  build:\n{call}", package=fixed) == []
+    both = f"  build:\n{call}  package:\n{call.replace('release-', 'package-')}"
+    found = problems(both, package=fixed)
+    assert len(found) == 1 and found[0].startswith("package.yml:") and "job files uploads" in found[0]
+
+
+MANUAL = "    if: github.event_name == 'workflow_dispatch'\n"
+PUSH = "    if: github.event_name == 'push' && github.ref_name == 'main'\n"
+
+
+@pytest.mark.parametrize(
+    ("dry", "version", "publish", "allowed"),
+    [
+        # A trial of the release build, in runs that never publish.
+        (MANUAL, PUSH, "    if: needs.version.outputs.release == 'true'\n", True),
+        ("    if: ${{ github.event_name == 'workflow_dispatch' && inputs.x }}\n", PUSH, "", True),
+        (MANUAL, "", PUSH, True),
+        (MANUAL, "", PUSH.replace("if: ", "if: always() && "), True),
+        # Runs that may publish too.
+        ("", PUSH, "", False),
+        (PUSH, PUSH, "", False),
+        (MANUAL, "", "", False),
+        (MANUAL, MANUAL, "", False),
+        # Conditions that do not limit the event, or a publish that a skipped job does not stop.
+        (MANUAL.replace("\n", " || inputs.x\n"), PUSH, "", False),
+        (
+            "    if: ${{ !(inputs.x && github.event_name == 'workflow_dispatch' && inputs.y) }}\n",
+            PUSH,
+            "",
+            False,
+        ),
+        (MANUAL, PUSH, "    if: always()\n", False),
+        (MANUAL, PUSH, "    if: ${{ !cancelled() }}\n", False),
+    ],
+)
+def test_a_dry_run_that_can_never_publish(dry, version, publish, allowed):
+    upload = f"uses: actions/upload-artifact@{SHA}\n        with:\n          name: release-dry-run"
+    text = (
+        job("version", "run: make version", extra=version)
+        + job("trial", upload, extra=dry)
+        + job("build", "run: make", extra="    needs: version\n")
+        + job("publish", "run: make publish", extra=f"    needs: [build, version]\n{publish}")
+    )
+    found = problems(text)
+    assert len(found) == (0 if allowed else 1)
+    assert all("job trial uploads release-dry-run" in problem for problem in found)
+
+
+def test_a_dry_run_without_a_publish_job_to_compare_with():
+    upload = f"uses: actions/upload-artifact@{SHA}\n        with:\n          name: release-x"
+    assert len(problems(job("trial", upload, extra=MANUAL))) == 1
+
+
+def test_the_caller_templates():
+    templates = Path(__file__).parent.parent / "templates/callers"
+    for path in templates.iterdir():
+        found = check({path.name: path.read_text()})
+        assert [problem for problem in found if "pull_request_target" not in problem] == [], path.name
+
+
 def test_main(tmp_path, capsys):
     assert main([str(tmp_path)]) == 1
     assert "no workflow" in capsys.readouterr().err
@@ -224,12 +463,17 @@ def test_main(tmp_path, capsys):
 
 
 def test_this_repository():
-    """The selftest of the cache saves on its own ref on purpose; nothing else breaks a rule."""
+    """Two selftests break a rule on purpose: the cache's saves on its own ref, and the one of
+    release-artifacts uploads some without a build. Neither releases anything."""
     files = {
         path.name: path.read_text() for path in (Path(__file__).parent.parent / ".github/workflows").iterdir()
     }
     found = check(files)
-    assert len(found) == 1 and found[0].startswith("selftest-cache.yml:") and "'always'" in found[0]
+    assert [(problem.split(":")[0], problem.split(" ")[1]) for problem in found] == [
+        ("selftest-cache.yml", "cache-save"),
+        ("selftest-single.yml", "job"),
+        ("selftest-single.yml", "job"),
+    ]
 
 
 def test_script_entry_point(tmp_path, monkeypatch):

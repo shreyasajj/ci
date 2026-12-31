@@ -85,6 +85,17 @@ def test_the_same_output_of_another_command_changes_the_key(job):
     assert plan(job, commands="echo 1")["key"] != plan(job, commands="printf '1\\n'")["key"]
 
 
+def test_a_slot_has_its_own_entries_and_falls_back_to_the_others(job):
+    shared = plan(job, suffix="abc", restore_prefix="true")
+    unit = plan(job, suffix="abc", restore_prefix="true", slot="unit")
+    prefix = shared["key"].removesuffix("abc")
+    assert unit["key"] == f"{prefix}unit-abc"
+    assert unit["restore-keys"].splitlines() == [f"{prefix}unit-", prefix]
+    assert unit["ingredients"] == shared["ingredients"]
+    assert plan(job, suffix="abc", slot="unit")["restore-keys"] == ""
+    assert plan(job, slot="unit")["key"] == f"{prefix}unit"
+
+
 def test_the_suffix_is_no_ingredient(job):
     with_suffix = plan(job, suffix="abc", restore_prefix="true")
     without = plan(job)
@@ -131,6 +142,7 @@ def test_paths_below_the_workspace_and_the_temp_directory(job):
         ({"name": ""}, "cache-key must be"),
         ({"name": "a b"}, "cache-key must be"),
         ({"suffix": "a/b"}, "cache-key-suffix must be"),
+        ({"slot": "a/b"}, "slot must be"),
         ({"files": "none/*"}, "match no file"),
         ({"files": "/etc/hosts"}, "below the workspace"),
         ({"files": "../*"}, "below the workspace"),

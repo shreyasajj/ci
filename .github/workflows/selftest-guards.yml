@@ -3,6 +3,8 @@ name: Selftest guards
 # actions/forbid-hosts and actions/elf-floor on real files: each must fail where it should (those
 # steps continue on error and their outcome is checked) and pass where it should. The ELF parser
 # is compared with readelf and nm on the runner's own libraries, Qt's among them.
+# workflow-policy on this repository, which breaks two rules on purpose, and blackhole-hosts, which a
+# pull request must refuse: start this workflow by hand to see hosts disappear.
 on:
   pull_request:
   workflow_dispatch:
@@ -164,3 +166,104 @@ jobs:
               files, needs, symbols = files + 1, needs + len(versions), symbols + len(private)
           print(f"{files} files, {needs} required versions, {symbols} private Qt symbols")
           assert files > 100 and needs > 500 and symbols > 100
+
+  # A cache saved from every ref and a release artifact without a build: other selftests do both.
+  workflow-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: This repository's workflows
+        id: own
+        continue-on-error: true
+        uses: ./actions/workflow-policy
+      - name: The templates for callers
+        uses: ./actions/workflow-policy
+        with:
+          directory: templates/callers
+      - name: Check that the first failed
+        env:
+          OUTCOME: ${{ steps.own.outcome }}
+        run: test "$OUTCOME" = failure
+
+  blackhole-refused:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Hosts in a pull request
+        id: refused
+        continue-on-error: true
+        uses: ./actions/blackhole-hosts
+        with:
+          hosts: example.com
+      - name: Check that it was refused and nothing changed
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+        run: |
+          test "$OUTCOME" = failure
+          ! grep example.com /etc/hosts
+
+  # In a container before its bootstrap, on the runner, and in python.yml: the listed host cannot be
+  # reached, another can.
+  blackhole-container:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: blackhole-container
+      container: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+      bootstrap: apk add --no-cache git python3 bash
+      blackhole-hosts: |
+        example.com
+        ghcr.io
+      unit: &reach |
+        python3 - <<'PY'
+        import socket
+        def reached(host):
+            try:
+                socket.create_connection((host, 443), timeout=10).close()
+            except OSError as error:
+                print(host, error)
+                return False
+            return True
+        assert reached("github.com")
+        assert not reached("example.com")
+        PY
+
+  blackhole-runner:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: blackhole-runner
+      blackhole-hosts: example.com
+      unit: *reach
+
+  blackhole-python:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: blackhole-python
+      source: example
+      working-directory: examples/python
+      blackhole-hosts: example.com
+      lint: |
+        listed: ! curl --silent --show-error --max-time 10 https://example.com
+        not listed: curl --silent --show-error --max-time 10 --output /dev/null https://github.com
+      dependency-review: false

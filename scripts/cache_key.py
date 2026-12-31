@@ -4,7 +4,7 @@ plan    computes the key and whether this run may save, for actions/cache/restor
 check   after a restore, keeps the content only when it was saved from the same ingredients;
 seal    before actions/cache/save, records the ingredients and refuses content never to be cached.
 
-The key is `<name>-<hash>-<suffix>`. The hash covers the ingredients: the runner's system and
+The key is `<name>-<hash>[-<slot>][-<suffix>]`. The hash covers the ingredients: the runner's system and
 architecture, the container image, the content of the key files and the output of the key
 commands. They are kept in `<first path>/.ci-cache-key.json`, so a cache made from anything else
 is never used, whatever its key says.
@@ -186,6 +186,8 @@ def plan(args: argparse.Namespace, env: Mapping[str, str]) -> list[str]:
         raise ValueError(f"cache-key must be letters, digits, '.', '_' or '-', got {args.name!r}")
     if args.suffix and not NAME_RE.fullmatch(args.suffix):
         raise ValueError(f"cache-key-suffix must be letters, digits, '.', '_' or '-', got {args.suffix!r}")
+    if args.slot and not NAME_RE.fullmatch(args.slot):
+        raise ValueError(f"slot must be letters, digits, '.', '_' or '-', got {args.slot!r}")
     paths = resolve(args.paths, workspace, Path(env["RUNNER_TEMP"]))
     save = may_save(args.save, env["GITHUB_EVENT_NAME"], env["GITHUB_REF"], args.default_branch)
     ingredients = {
@@ -194,8 +196,12 @@ def plan(args: argparse.Namespace, env: Mapping[str, str]) -> list[str]:
         "files": files_hashes(args.files, workspace),
         "commands": commands_output(args.commands, workspace / args.directory),
     }
-    prefix = f"{args.name}-{digest(ingredients)}"
-    key = f"{prefix}-{args.suffix}" if args.suffix else prefix
+    shared = f"{args.name}-{digest(ingredients)}"
+    own = f"{shared}-{args.slot}" if args.slot else shared
+    key = f"{own}-{args.suffix}" if args.suffix else own
+    # The newest of its own entries, then the newest of any slot.
+    wanted = args.restore_prefix == "true" and args.suffix
+    restore_keys = dict.fromkeys([f"{own}-", f"{shared}-"]) if wanted else {}
     text = json.dumps(ingredients, indent=1, sort_keys=True)
     print(f"key: {key}\nthis run may save it: {'yes' if save else 'no'}\n{text}")
     if summary := env.get("GITHUB_STEP_SUMMARY"):
@@ -204,7 +210,9 @@ def plan(args: argparse.Namespace, env: Mapping[str, str]) -> list[str]:
             handle.write("".join(f"    {line}\n" for line in text.splitlines()) + "\n</details>\n\n")
     return [
         f"key={key}",
-        f"restore-keys={prefix + '-' if args.restore_prefix == 'true' and args.suffix else ''}",
+        f"restore-keys<<{DELIMITER}",
+        *restore_keys,
+        DELIMITER,
         f"save={'true' if save else 'false'}",
         f"ingredients={json.dumps(ingredients, sort_keys=True)}",
         f"paths<<{DELIMITER}",
@@ -225,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
     planning.add_argument("--commands", default="")
     planning.add_argument("--directory", default=".", help="where the commands run, from the workspace")
     planning.add_argument("--container", default="")
+    planning.add_argument("--slot", default="")
     planning.add_argument("--suffix", default="")
     planning.add_argument("--restore-prefix", choices=["true", "false"], default="false")
     planning.add_argument("--save", default="default-branch")
