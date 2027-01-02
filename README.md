@@ -185,7 +185,7 @@ RUN sh /opt/ci/setup.sh
   image:
     permissions:
       contents: read
-      packages: write   # only the job that pushes holds it, and only the default branch pushes
+      packages: write   # always granted: only the job that pushes holds it, only on the default branch
     uses: shreyasajj/ci/.github/workflows/image.yml@latest
     with:
       image: ghcr.io/<owner>/<name>
@@ -1172,7 +1172,8 @@ Release step 3: tag and GitHub release with the run's `release-*` artifacts. Cal
 
 Builds a prepared image, checks it and, on the default branch only, pushes it
 ([Prepared images](#prepared-images)). Jobs `build` (`contents: read`) and `push`
-(`packages: write`, skipped unless the run may push).
+(`packages: write`, skipped unless the run may push). The calling job grants `contents: read` and
+`packages: write` also when it never pushes: GitHub does not start the run otherwise.
 
 | Input | Default | Description |
 | --- | --- | --- |

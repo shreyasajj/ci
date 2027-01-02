@@ -31,8 +31,9 @@ on:
       push:
         description: >-
           Push the image after the check. Refused, as an error, unless the run is a push to the
-          default branch, a schedule or a manual run on it. The calling job needs `packages: write`
-          for it; the job that builds never holds it.
+          default branch, a schedule or a manual run on it. The calling job grants `packages: write`
+          whether it pushes or not (a run does not start otherwise); only the job that pushes
+          holds it, never the one that builds.
         type: boolean
         default: false
       runs-on:

@@ -14,9 +14,12 @@ concurrency:
 permissions: {}
 
 jobs:
+  # A call has to grant what the job that pushes would hold, or the run does not start; that job is
+  # skipped here, and the job that builds holds only contents: read.
   build:
     permissions:
       contents: read
+      packages: write
     uses: ./.github/workflows/image.yml
     with:
       image: ghcr.io/shreyasajj/ci-selftest-image
