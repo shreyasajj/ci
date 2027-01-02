@@ -139,6 +139,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           apt-packages: ${{ inputs.apt-packages }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
@@ -177,6 +178,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           apt-packages: ${{ inputs.apt-packages }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
@@ -218,6 +220,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           apt-packages: ${{ inputs.apt-packages }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}
@@ -259,6 +262,7 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           apt-packages: ${{ inputs.apt-packages }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
           env: ${{ inputs.env }}
           install: ${{ inputs.install }}
           working-directory: ${{ inputs.working-directory }}

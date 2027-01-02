@@ -1,0 +1,49 @@
+name: Install packages
+description: >-
+  Install packages with the package manager of the job's container or of the runner, without waiting
+  for a slow or silent mirror: it goes on to the next one, and it ends before the job's limit would
+  cancel the job. Leaves the same as the command ci-install for the steps after it. Needs only sh,
+  so it works as the first step, before the checkout. Needs root or sudo.
+inputs:
+  packages:
+    description: >-
+      Space or newline separated packages, by the names this system gives them. Empty only leaves
+      the command ci-install, and is no error where that cannot be done.
+    default: ""
+  timeout-minutes:
+    description: >-
+      The job's timeout-minutes. All downloads of the job together end 5 minutes before it (in a job
+      under 20 minutes, a quarter of it), an installation 2 minutes before it. The first use in a job
+      counts.
+    default: "30"
+  download-seconds:
+    description: The time for all downloads of the job together, instead of what timeout-minutes gives.
+    default: ""
+  install-seconds:
+    description: The time for the installation of these packages, instead of what timeout-minutes gives.
+    default: ""
+  missing-index:
+    description: >-
+      What a package index that apt cannot load is: fail (the attempt fails, as for apt-get update
+      --error-on=any) or accept (a warning, as for apt-get update alone).
+    default: fail
+runs:
+  using: composite
+  steps:
+    - name: Install the packages
+      shell: sh
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        CI_JOB_MINUTES: ${{ inputs.timeout-minutes }}
+        CI_DOWNLOAD_SECONDS: ${{ inputs.download-seconds }}
+        CI_INSTALL_SECONDS: ${{ inputs.install-seconds }}
+        CI_MISSING_INDEX: ${{ inputs.missing-index }}
+      run: |
+        script="$GITHUB_ACTION_PATH/../../scripts/ci_install.sh"
+        set -f
+        # shellcheck disable=SC2086  # one argument for each package
+        set -- $PACKAGES
+        if ! sh "$script" --place; then
+          echo "::warning::the command ci-install is not available in this job"
+        fi
+        [ $# = 0 ] || sh "$script" "$@"

@@ -32,6 +32,9 @@ inputs:
   pip-cache-paths:
     description: Newline list of globs, relative to the workspace, of the files that decide what pip downloads.
     default: ""
+  timeout-minutes:
+    description: The job's timeout-minutes, before which installing apt packages ends.
+    default: "30"
 outputs:
   cov-args:
     description: One --cov=<path> per coverage-source path, shell quoted.
@@ -44,6 +47,7 @@ runs:
       with:
         env: ${{ inputs.env }}
         apt-packages: ${{ inputs.apt-packages }}
+        timeout-minutes: ${{ inputs.timeout-minutes }}
 
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

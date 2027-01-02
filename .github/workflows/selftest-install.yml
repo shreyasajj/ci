@@ -1,0 +1,154 @@
+name: Selftest installing packages
+
+# actions/install-packages and the command ci-install: on every system whose package manager they
+# know, on the runners, through cpp.yml, and with mirrors that are slow, silent or both.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-install-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # The first step of a job, in images that have neither git nor Python.
+  systems:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: fedora-45
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+          - system: alpine-3.25
+            image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+          - system: ubuntu-24.04
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+          # One-line sources, and an apt that does not know --error-on.
+          - system: ubuntu-20.04
+            image: ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
+          - system: debian-13
+            image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+          - system: arch
+            image: archlinux:latest@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
+            packages: git python
+          - system: opensuse-tumbleweed
+            image: opensuse/tumbleweed:latest@sha256:a86602117460daa69505b8b9f5ceb6c77c2b0f4a5b8b4cf040c476af457bff03
+          - system: void
+            image: ghcr.io/void-linux/void-glibc-full@sha256:7e81d4d41eb8c5e98faf52cc600f4ccebb51681562898809d8ced34ec572fd5d
+          - system: chimera
+            image: chimeralinux/chimera@sha256:b58ec2b8c80561ba8f41d8852463585d22299b38737ce36d7d926cabf9c94174
+            packages: git python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install with the action
+        uses: $/actions/install-packages
+        with:
+          packages: ${{ matrix.packages || 'git python3' }}
+          timeout-minutes: 15
+      - name: Check the packages
+        run: |
+          git --version
+          python3 --version
+      - name: Install with the command
+        run: |
+          ci-install jq
+          jq --version
+      - name: A package that does not exist
+        run: |
+          status=0
+          ci-install no-such-package-anywhere > missing.log 2>&1 || status=$?
+          cat missing.log
+          test "$status" = 1
+          grep no-such-package-anywhere missing.log
+          grep 'could not be downloaded in 4 attempts' missing.log
+
+  # As the language workflows install: with sudo, beside the archives other companies have there.
+  runners:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Without packages
+        uses: $/actions/job-env
+      - name: The command
+        run: |
+          before="$(cat /run/install-deadline)"
+          ci-install moreutils
+          command -v sponge
+          test "$(cat /run/install-deadline)" = "$before"
+      # An archive that does not answer is a warning, as it was before.
+      - name: Break an archive that is not needed
+        run: |
+          echo 'deb [trusted=yes] https://archive.example.invalid/ubuntu stable main' |
+            sudo tee /etc/apt/sources.list.d/unreachable.list
+      - name: With packages
+        uses: $/actions/job-env
+        with:
+          apt-packages: |
+            gcovr
+            ccache
+      - name: Check, and install with apt-get alone
+        run: |
+          gcovr --version
+          ccache --version
+          sudo apt-get install -y --no-install-recommends cowsay
+
+  # A bootstrap and a setup of the caller's own that use the command.
+  cpp:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: installs
+      container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+      bootstrap: ci-install git python3 bash
+      setup: ci-install jq
+      unit: >-
+        jq --version &&
+        echo '<testsuite name="installs"><testcase name="one"/></testsuite>' > "$CI_RESULTS_DIR/junit.xml"
+
+  drills:
+    name: ${{ matrix.system }}, ${{ matrix.slowed }} at ${{ matrix.rate }} KiB/s ${{ matrix.expected }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: dnf, slowed: first, rate: 60, expected: passes}
+          - {system: dnf, slowed: all, rate: 190, expected: passes}
+          - {system: dnf, slowed: all, rate: 0, expected: fails}
+          - {system: apt, slowed: first, rate: 60, expected: passes}
+          - {system: apt, slowed: first, rate: 0, expected: passes}
+          - {system: apt, slowed: all, rate: 250, expected: passes}
+          - {system: apt, slowed: all, rate: 0, expected: fails}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provide ci-install
+        uses: ./actions/install-packages
+      - name: Install from slow mirrors
+        env:
+          IMAGE: >-
+            ${{ matrix.system == 'dnf'
+            && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c'
+            || 'ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391' }}
+          SLOWED: ${{ matrix.slowed }}
+          RATE: ${{ matrix.rate }}
+          EXPECTED: ${{ matrix.expected }}
+        run: bash examples/mirrors/drill.sh "$IMAGE" "$SLOWED" "$RATE" "$EXPECTED"

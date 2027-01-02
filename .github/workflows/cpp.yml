@@ -2,7 +2,8 @@ name: C++
 
 # Lint and one job per test level for projects that build in a container image, such as C++/Qt
 # with CMake, CTest and gcovr. Every job runs the same steps: bootstrap (in a container), check
-# out, env, setup, then the level's command through actions/test-level.
+# out, env, setup, then the level's command through actions/test-level. All of them can call
+# ci-install, which does not wait for a slow package mirror.
 on:
   workflow_call:
     inputs:
@@ -23,7 +24,9 @@ on:
         description: >-
           Shell command (sh) run as the image's user in the container before the checkout. It must
           leave git (so the checkout is a repository), python3 (for the shared actions) and bash.
-          The default suits Debian and Ubuntu images that run as root.
+          The command ci-install is there already (actions/install-packages), such as
+          `ci-install git python3 bash`. The default suits Debian and Ubuntu images that run as root,
+          and goes through it.
         type: string
         default: >-
           apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y
@@ -238,12 +241,19 @@ jobs:
         uses: $/actions/blackhole-hosts
         with:
           hosts: ${{ inputs.blackhole-hosts }}
+      - name: Provide ci-install
+        uses: $/actions/install-packages
+        with:
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
         working-directory: /
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
+        # The default, whose text callers may rely on, as the same packages through ci-install.
+        env: &bootstrap
+          BOOTSTRAP: >-
+            ${{ inputs.bootstrap == 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3'
+            && 'CI_MISSING_INDEX=accept /usr/local/bin/ci-install ca-certificates git python3' || inputs.bootstrap }}
         run: sh -ec "$BOOTSTRAP"
       - name: Check combine-levels
         if: inputs.combine-levels != ''
@@ -267,6 +277,7 @@ jobs:
         uses: $/actions/job-env
         with:
           env: ${{ inputs.env }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Set up
         if: inputs.lint != '' && (inputs.setup-lint != '' || inputs.setup != '')
         env:
@@ -312,12 +323,15 @@ jobs:
         uses: $/actions/blackhole-hosts
         with:
           hosts: ${{ inputs.blackhole-hosts }}
+      - name: Provide ci-install
+        uses: $/actions/install-packages
+        with:
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
         working-directory: /
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
+        env: *bootstrap
         run: sh -ec "$BOOTSTRAP"
       - name: Check combine-levels
         if: inputs.combine-levels != ''
@@ -340,6 +354,7 @@ jobs:
         uses: $/actions/job-env
         with:
           env: ${{ inputs.env }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Download the inputs
         if: inputs.download-artifacts != ''
         uses: $/actions/download-inputs
@@ -464,12 +479,15 @@ jobs:
         uses: $/actions/blackhole-hosts
         with:
           hosts: ${{ inputs.blackhole-hosts }}
+      - name: Provide ci-install
+        uses: $/actions/install-packages
+        with:
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
         working-directory: /
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
+        env: *bootstrap
         run: sh -ec "$BOOTSTRAP"
       - name: Check combine-levels
         if: inputs.combine-levels != ''
@@ -492,6 +510,7 @@ jobs:
         uses: $/actions/job-env
         with:
           env: ${{ inputs.env }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Download the inputs
         if: inputs.download-artifacts != ''
         uses: $/actions/download-inputs
@@ -605,12 +624,15 @@ jobs:
         uses: $/actions/blackhole-hosts
         with:
           hosts: ${{ inputs.blackhole-hosts }}
+      - name: Provide ci-install
+        uses: $/actions/install-packages
+        with:
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Bootstrap the container
         if: inputs.container != ''
         shell: sh
         working-directory: /
-        env:
-          BOOTSTRAP: ${{ inputs.bootstrap }}
+        env: *bootstrap
         run: sh -ec "$BOOTSTRAP"
       - name: Check combine-levels
         if: inputs.combine-levels != ''
@@ -633,6 +655,7 @@ jobs:
         uses: $/actions/job-env
         with:
           env: ${{ inputs.env }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
       - name: Download the inputs
         if: inputs.download-artifacts != ''
         uses: $/actions/download-inputs
