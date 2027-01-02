@@ -24,7 +24,7 @@
 #
 # The time limits are only the last resort. They let everything through that would still end within the
 # job, and end before the job does, which would hide the message. Of a job of 30 minutes:
-#   25  all downloads of the job together, from the first use on
+#   25  all downloads of the job together, from the first use on; a late call still gets 5
 #    3  at least, for an installation: it may use all of the job but the last 2 minutes
 # A job of another length keeps the same 5 minutes free of downloads, a short one a quarter of itself.
 #
@@ -84,6 +84,10 @@ mirrors=$state/mirrors
 [ ! -e "$deadline" ] || [ "$start" -le "$(($(cat "$deadline") + 300))" ] || rm -f "$deadline"
 [ -e "$deadline" ] || echo "$((start + download_seconds))" >"$deadline"
 end=$(cat "$deadline")
+# A late call still gets 5 minutes, because the job may have a longer limit than was said.
+least=300
+[ "$download_seconds" -ge "$least" ] || least=$download_seconds
+[ "$((end - start))" -ge "$least" ] || end=$((start + least))
 
 for manager in dnf apk pacman zypper xbps apt none; do
     case $manager in

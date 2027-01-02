@@ -221,14 +221,24 @@ def test_it_fails_in_time_and_names_the_mirrors(run):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("left, calls", [(-5, 0), (2, 1)])
-def test_the_end_an_earlier_step_has_set_counts(run, tmp_path, left, calls):
-    (tmp_path / "run/ci-install").mkdir(parents=True)
+def limits(run, tmp_path, left):
+    """The seconds the download and the installation get when the downloads were to end in `left`."""
+    run()
+    (tmp_path / "bin/timeout").unlink()
+    (tmp_path / "bin/timeout").write_text(f'#!/bin/sh\necho "$3" >>{tmp_path}/limits\n')
+    (tmp_path / "bin/timeout").chmod(0o755)
     (tmp_path / "run/ci-install/deadline").write_text(f"{int(time.time()) + left}\n")
-    done, called = run("exec sleep 50")
-    assert done.returncode == 1
-    assert "could not be downloaded in" in done.stderr
-    assert len(called) == calls
+    done, _ = run()
+    assert done.returncode == 0, done.stderr
+    return [int(line) for line in (tmp_path / "limits").read_text().split()]
+
+
+@pytest.mark.parametrize("left, seconds", [(1000, 1000), (5, 300), (-200, 300)])
+def test_the_end_an_earlier_step_has_set_counts_but_a_late_call_has_time(run, tmp_path, left, seconds):
+    """A job of an hour that does not say so may install something after half of it."""
+    download, install = limits(run, tmp_path, left)
+    assert seconds - 20 < download <= seconds
+    assert seconds + 160 < install <= seconds + 180
 
 
 def test_a_job_that_outlives_that_end_had_a_longer_limit(run, tmp_path):
@@ -323,19 +333,6 @@ def test_a_failed_installation_fails(run, install, manager):
     done, _ = run(install=install, manager=manager, INSTALL_SECONDS=1)
     assert done.returncode == (3 if install == "exit 3" else 1)
     assert "downloaded but could not be installed" in done.stderr
-
-
-@pytest.mark.parametrize("left, seconds", [(1400, 1580), (5, 185)])
-def test_an_installation_may_last_until_shortly_before_the_job_ends(run, tmp_path, left, seconds):
-    run()
-    (tmp_path / "bin/timeout").unlink()
-    (tmp_path / "bin/timeout").write_text(f'#!/bin/sh\necho "$3" >>{tmp_path}/limits\n')
-    (tmp_path / "bin/timeout").chmod(0o755)
-    (tmp_path / "run/ci-install/deadline").write_text(f"{int(time.time()) + left}\n")
-    done, _ = run()
-    assert done.returncode == 0, done.stderr
-    limit = int((tmp_path / "limits").read_text().splitlines()[-1])
-    assert seconds - 20 < limit <= seconds
 
 
 @pytest.mark.parametrize(

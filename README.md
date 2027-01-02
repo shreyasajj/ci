@@ -1405,7 +1405,8 @@ What it does:
   a slow one. Packages that are complete stay for the next attempt.
 - **Downloads first, then the installation**, as two commands, so that no limit stops a package manager
   half way. All downloads of a job together end 5 minutes before the job does (in a job under 20
-  minutes, a quarter of it), an installation 2 minutes before. The first use in a job starts the clock.
+  minutes, a quarter of it), an installation 2 minutes before. The first use in a job starts the clock; a late one still gets 5
+  minutes, in case the job has a longer limit than was said.
 - **It fails** when a package cannot be downloaded or installed, with the package manager's own exit
   status (1 after a time limit), and lists the mirrors it gave up and why. A package that does not exist
   fails at once, with the package manager's message, unless an index did not arrive that might have it.
