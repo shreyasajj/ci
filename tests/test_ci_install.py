@@ -603,6 +603,21 @@ def test_after_a_failure_too_nothing_stays(run, tmp_path, image):
     assert (tmp_path / path).read_text() == text
 
 
+def test_the_commands_of_an_attempt_share_its_time(run):
+    """An index that took most of it leaves the packages the rest, not as much again."""
+    start = time.monotonic()
+    done, _ = run(
+        "exec sleep 50",
+        manager="apt",
+        update="sleep 5",
+        ATTEMPT_SECONDS=6,
+        DOWNLOAD_SECONDS=9,
+    )
+    assert done.returncode == 1
+    assert int(re.search(r"stopped after (\d+) seconds, too slow", done.stderr)[1]) <= 4
+    assert time.monotonic() - start < 25
+
+
 def test_the_mirrors_of_the_runner_are_its_own(run, tmp_path):
     """GitHub's runners have a list of mirrors already, the nearest first."""
     listed = tmp_path / "etc/apt/its.txt"

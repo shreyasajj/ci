@@ -357,10 +357,12 @@ received() {
     echo "$total"
 }
 
-# watch PROCESS: stop it after `attempt_seconds`, or later as soon as less than 200 KiB/s arrive.
+# watch PROCESS: stop it `attempt_seconds` after the attempt began, or later as soon as less than
+# 200 KiB/s arrive.
 watch() {
     window=$((attempt_seconds / 4 + 1))
-    sleep "$((attempt_seconds - window + 1))"
+    wait=$((attempt_began + attempt_seconds - window + 1 - $(date +%s)))
+    [ "$wait" -le 0 ] || sleep "$wait"
     while
         before=$(received)
         sleep "$window"
@@ -559,7 +561,8 @@ while
         *:1) left=$((left / 2 + 1)) ;;
         *) watched=1 ;;
     esac
-    limit_end=$(($(date +%s) + left))
+    attempt_began=$(date +%s)
+    limit_end=$((attempt_began + left))
     : >"$work/attempt"
     ! download "$left" "$@"
 do
