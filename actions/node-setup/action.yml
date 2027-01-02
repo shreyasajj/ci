@@ -16,6 +16,9 @@ inputs:
   working-directory:
     description: Directory the install command runs in.
     default: "."
+  timeout-minutes:
+    description: The job's timeout-minutes, before which the installation ends (actions/install-packages).
+    default: ""
 runs:
   using: composite
   steps:
@@ -24,6 +27,7 @@ runs:
       with:
         env: ${{ inputs.env }}
         apt-packages: ${{ inputs.apt-packages }}
+        timeout-minutes: ${{ inputs.timeout-minutes }}
 
     - name: Set up Node.js
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

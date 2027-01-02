@@ -1,0 +1,391 @@
+name: Selftest installing packages
+
+# actions/install-packages and the command ci-install: on every system whose package manager they
+# know, on the runners, through each language workflow, for a user who may install nothing, and with
+# mirrors that are slow, silent or both.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-install-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  # The first step of a job, in images that have neither git nor Python.
+  systems:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: fedora-45
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+          - system: alpine-3.25
+            image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+          - system: ubuntu-24.04
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+          # One-line sources, and an apt that does not know --error-on.
+          - system: ubuntu-20.04
+            image: ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
+          - system: debian-13
+            image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+          - system: arch
+            image: archlinux:latest@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c
+            packages: git python
+          - system: opensuse-tumbleweed
+            image: opensuse/tumbleweed:latest@sha256:a86602117460daa69505b8b9f5ceb6c77c2b0f4a5b8b4cf040c476af457bff03
+          - system: void
+            image: ghcr.io/void-linux/void-glibc-full@sha256:7e81d4d41eb8c5e98faf52cc600f4ccebb51681562898809d8ced34ec572fd5d
+          - system: chimera
+            image: chimeralinux/chimera@sha256:b58ec2b8c80561ba8f41d8852463585d22299b38737ce36d7d926cabf9c94174
+            packages: git python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install with the action
+        uses: $/actions/install-packages
+        with:
+          packages: ${{ matrix.packages || 'git python3' }}
+          timeout-minutes: 15
+      - name: When the job began, before the image was fetched
+        run: echo "BEGAN at $(($(cat "$RUNNER_TEMP/ci-install/job-end") - 900)), now it is $(date +%s)"
+      - name: Check the packages
+        run: |
+          git --version
+          python3 --version
+      - name: Install with the command
+        run: |
+          ci-install jq
+          jq --version
+      - name: A package that does not exist
+        run: |
+          status=0
+          before="$(date +%s)"
+          ci-install no-such-package-anywhere > missing.log 2>&1 || status=$?
+          took=$(($(date +%s) - before))
+          cat missing.log
+          echo "MISSING: status $status after $took s"
+          test "$status" != 0
+          test "$took" -lt 20
+          grep no-such-package-anywhere missing.log
+
+  # As the language workflows install: with sudo, beside the archives other companies have there.
+  runners:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Note what there is
+        run: |
+          mkdir "$RUNNER_TEMP/fake"
+          printf '#!/bin/sh\necho "$*" >> "%s/sudo.log"\nexit 1\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/fake/sudo"
+          chmod +x "$RUNNER_TEMP/fake/sudo"
+          echo "$RUNNER_TEMP/fake" >> "$GITHUB_PATH"
+          dpkg-query -W > "$RUNNER_TEMP/packages"
+          find /etc/apt -type f -exec sha256sum {} + | sort > "$RUNNER_TEMP/sources"
+          sleep 5
+          touch "$RUNNER_TEMP/noted"
+      # With a sudo that fails: nothing may call it.
+      - name: Without packages
+        uses: $/actions/job-env
+        with:
+          timeout-minutes: 15
+      - name: The job ends when the runner says, not 15 minutes from now
+        run: |
+          end="$(cat "$RUNNER_TEMP/ci-install/job-end")"
+          noted="$(stat -c %Y "$RUNNER_TEMP/noted")"
+          echo "BEGAN: $((noted - end + 900)) s before the end of the first step"
+          test "$((end - 900))" -le "$((noted - 5))"
+          test "$((end - 900))" -gt "$((noted - 300))"
+      - name: Nothing was installed or written outside of the temporary directory
+        run: |
+          test ! -e "$RUNNER_TEMP/sudo.log"
+          dpkg-query -W | diff "$RUNNER_TEMP/packages" -
+          found="$(/usr/bin/sudo find /etc/apt /var/lib/apt /var/cache/apt /var/lib/dpkg /usr/local \
+            -newer "$RUNNER_TEMP/noted")"
+          echo "written: $found"
+          test -z "$found"
+          test "$(command -v ci-install)" = "$RUNNER_TEMP/ci-install/bin/ci-install"
+          rm "$RUNNER_TEMP/fake/sudo"
+      - name: The command
+        run: |
+          ci-install moreutils
+          command -v sponge
+      - name: apt's own files are as they were
+        run: find /etc/apt -type f -exec sha256sum {} + | sort | diff "$RUNNER_TEMP/sources" -
+      - name: A package that does not exist
+        run: |
+          status=0
+          before="$(date +%s)"
+          ci-install no-such-package-anywhere > missing.log 2>&1 || status=$?
+          took=$(($(date +%s) - before))
+          cat missing.log
+          echo "MISSING: status $status after $took s"
+          test "$status" = 100
+          test "$took" -lt 30
+          grep 'E: Unable to locate package no-such-package-anywhere' missing.log
+      # An archive that does not answer is a warning, as it was before.
+      - name: Break an archive that is not needed
+        run: |
+          echo 'deb [trusted=yes] https://archive.example.invalid/ubuntu stable main' |
+            sudo tee /etc/apt/sources.list.d/unreachable.list
+          find /etc/apt -type f -exec sha256sum {} + | sort > "$RUNNER_TEMP/sources"
+      - name: With packages
+        uses: $/actions/job-env
+        with:
+          apt-packages: |
+            gcovr
+            ccache
+      - name: Check, and install with apt-get alone
+        run: |
+          gcovr --version
+          ccache --version
+          sudo apt-get install -y --no-install-recommends cowsay
+          find /etc/apt -type f -exec sha256sum {} + | sort | diff "$RUNNER_TEMP/sources" -
+
+  # A job that installs nothing passes whoever it runs as, and one that does says what it lacks.
+  # runner: the user of the runner, who may write to the temporary directory; stranger: one who may not.
+  unprivileged:
+    name: ${{ matrix.user }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {user: runner, options: --user 1001, command: "yes"}
+          - {user: stranger, options: --user 12345, command: "no"}
+          - {user: read-only, options: --read-only --tmpfs /tmp, command: "yes"}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    container:
+      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      options: ${{ matrix.options }}
+    steps:
+      - name: Without packages
+        uses: $/actions/install-packages
+      - name: Is the command there
+        env:
+          EXPECTED: ${{ matrix.command }}
+        run: |
+          id
+          if command -v ci-install; then there=yes; else there=no; fi
+          test "$there" = "$EXPECTED"
+      - name: With packages
+        id: packages
+        if: matrix.user != 'read-only'
+        continue-on-error: true
+        uses: $/actions/install-packages
+        with:
+          packages: jq
+      - name: That failed
+        if: matrix.user != 'read-only'
+        env:
+          OUTCOME: ${{ steps.packages.outcome }}
+        run: test "$OUTCOME" = failure
+
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04, ubuntu-24.04-arm]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: installs-python-${{ matrix.os }}
+      runs-on: ${{ matrix.os }}
+      working-directory: examples/python
+      source: example
+      apt-packages: |
+        moreutils
+        ccache
+      install: command -v ci-install && ccache --version && sponge < /dev/null
+      lint: |
+        installed: command -v ci-install && ccache --version && sponge < /dev/null
+      unit: tests/unit
+      dependency-review: false
+
+  node:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/node.yml
+    with:
+      name: installs-node
+      working-directory: examples/node
+      apt-packages: moreutils ccache
+      install: command -v ci-install && ccache --version && sponge < /dev/null
+      lint: |
+        installed: command -v ci-install && ccache --version && sponge < /dev/null
+      unit: >-
+        command -v ci-install && ccache --version && sponge < /dev/null &&
+        echo '<testsuite name="installs"><testcase name="one"/></testsuite>' > "$CI_RESULTS_DIR/junit.xml"
+      dependency-review: false
+
+  gradle:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gradle.yml
+    with:
+      name: installs-gradle
+      working-directory: examples/gradle
+      env: |
+        EXAMPLE_ENV_CHECK=set by gradle-setup
+      apt-packages: moreutils ccache
+      lint: |
+        installed: command -v ci-install && ccache --version && sponge < /dev/null
+      unit: test jacocoTestReport
+      dependency-review: false
+
+  # The default bootstrap.
+  cpp-default:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: ubuntu-22.04
+            image: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+          - system: ubuntu-24.04
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+          - system: ubuntu-26.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+          - system: debian-12
+            image: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+          - system: debian-13
+            image: debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: installs-${{ matrix.system }}
+      container: ${{ matrix.image }}
+      setup: ci-install jq
+      lint: |
+        bootstrapped: git --version && python3 --version && dpkg-query -W ca-certificates
+        set up: command -v ci-install && jq --version
+        sources: ! grep -r ci-mirrors /etc/apt
+
+  # A bootstrap of the caller's own: with the command, and as callers have written it until now.
+  cpp-bootstrap:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: fedora-45
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+            bootstrap: ci-install git python3 bash
+          - system: alpine-3.25
+            image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+            bootstrap: ci-install git python3 bash
+          - system: fedora-45-dnf
+            image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+            bootstrap: dnf -y install git python3
+          - system: alpine-3.25-apk
+            image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+            bootstrap: apk add --no-cache git python3 bash
+          - system: ubuntu-24.04-apt
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+            bootstrap: apt-get update -qq && apt-get install -y git python3
+          # Its image names no PATH.
+          - system: opensuse-tumbleweed-zypper
+            image: opensuse/tumbleweed:latest@sha256:a86602117460daa69505b8b9f5ceb6c77c2b0f4a5b8b4cf040c476af457bff03
+            bootstrap: zypper --non-interactive install git python3 tar gzip
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: installs-${{ matrix.system }}
+      container: ${{ matrix.image }}
+      bootstrap: ${{ matrix.bootstrap }}
+      setup: ci-install jq
+      unit: >-
+        command -v ci-install && jq --version &&
+        echo '<testsuite name="installs"><testcase name="one"/></testsuite>' > "$CI_RESULTS_DIR/junit.xml"
+
+  cpp-runner:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cpp.yml
+    with:
+      name: installs-runner
+      setup: ci-install moreutils
+      lint: |
+        installed: command -v ci-install && sponge < /dev/null
+
+  drills:
+    name: ${{ matrix.system }}, ${{ matrix.slowed }} at ${{ matrix.rate }} KiB/s ${{ matrix.expected }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: dnf, slowed: first, rate: 60, expected: passes}
+          - {system: dnf, slowed: all, rate: 190, expected: passes}
+          - {system: dnf, slowed: all, rate: 0, expected: fails}
+          - {system: apt, slowed: first, rate: 60, expected: passes}
+          - {system: apt, slowed: first, rate: 0, expected: passes}
+          - {system: apt, slowed: all, rate: 120, expected: passes}
+          - {system: apt, slowed: all, rate: 0, expected: fails}
+          # One package of 30 MB and more: longer than an attempt, but not slow.
+          - {system: apt, slowed: all, rate: 300, expected: steady, packages: clang}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provide ci-install
+        uses: ./actions/install-packages
+      - name: Install from slow mirrors
+        env:
+          IMAGE: >-
+            ${{ matrix.system == 'dnf'
+            && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c'
+            || 'ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391' }}
+          SLOWED: ${{ matrix.slowed }}
+          RATE: ${{ matrix.rate }}
+          EXPECTED: ${{ matrix.expected }}
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          # shellcheck disable=SC2086  # one argument for each package
+          bash examples/mirrors/drill.sh "$IMAGE" "$SLOWED" "$RATE" "$EXPECTED" $PACKAGES
+
+  # An index that does not arrive, and failures no mirror is to blame for, with real versions of apt.
+  apt:
+    name: apt of ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: ubuntu-24.04
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+          - system: ubuntu-26.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+          - system: ubuntu-20.04
+            image: ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provide ci-install
+        uses: ./actions/install-packages
+      - name: Try it
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash examples/mirrors/apt.sh "$IMAGE"

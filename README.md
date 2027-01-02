@@ -318,7 +318,7 @@ between runs:
 | `pip-cache` with `pip-cache-paths` | python.yml | What pip downloaded. |
 
 ```yaml
-      setup: dnf -y install gcc-c++ cmake ninja-build ccache
+      setup: ci-install gcc-c++ cmake ninja-build ccache
       compiler-cache: ccache
       cache-paths: test-data
       cache-key: test-data
@@ -932,7 +932,7 @@ Caller permissions: `contents: read`.
 | `name` | `""` | Distinguishes several calls in one caller; part of the artifact names, so each call needs its own. |
 | `python-version` | `3.13` | Python version for actions/setup-python. |
 | `install` | `""` | Shell command that installs the project and its test dependencies. |
-| `apt-packages` | `""` | Space or newline separated apt packages to install first. |
+| `apt-packages` | `""` | Space or newline separated apt packages to install first, without waiting for a slow mirror (see [install-packages](#install-packages)). |
 | `working-directory` | `.` | Directory of the project; every command runs in it. |
 | `env` | `""` | Newline list of `KEY=VALUE` environment variables set in every job. |
 | `source` | required | Space or newline separated paths coverage is measured over (`--cov`). |
@@ -1013,8 +1013,8 @@ dependencies. Caller permissions: `contents: read`.
 | --- | --- | --- |
 | `name` | `""` | As in python.yml. |
 | `container` | `""` | Image every job runs in, pinned by digest (`ubuntu:24.04@sha256:<digest>`); an image without `@sha256:` is refused (its jobs fail to pull it). Empty: the jobs run on the runner and `bootstrap` is skipped. |
-| `bootstrap` | installs `ca-certificates`, `git` and `python3` with apt | Shell command (`sh`) run in the container before the checkout, as the image's user (root for most images). It must leave `git` (so the checkout is a repository), `python3` (for the shared actions) and `bash`. The default suits Debian and Ubuntu images. |
-| `setup` | `""` | Shell command run after the checkout in every job, such as installing the build dependencies. Runs as root in a container; on the runner use `sudo` for apt. |
+| `bootstrap` | installs `ca-certificates`, `git` and `python3` with apt, through `ci-install` | Shell command (`sh`) run in the container before the checkout, as the image's user (root for most images). It must leave `git` (so the checkout is a repository), `python3` (for the shared actions) and `bash`. [`ci-install`](#install-packages) is there already: `ci-install git python3 bash` on Fedora or Alpine. The default suits Debian and Ubuntu images. |
+| `setup` | `""` | Shell command run after the checkout in every job, such as installing the build dependencies. Runs as root in a container. Packages are best installed with [`ci-install`](#install-packages), which every job has. |
 | `setup-lint`, `setup-unit`, `setup-component`, `setup-integration` | `""` | Replaces `setup` in that job when not empty. |
 | `working-directory`, `env` | | As in python.yml. |
 | `unit`, `component`, `integration` | `""` | Shell command of each level (see [Test commands](#test-commands-per-tool)). Empty: no such level. |
@@ -1356,14 +1356,88 @@ download-artifact is not used: even by id it keeps only the highest id of each n
 a re-run's artifact when its id is lower. An artifact it picked whose folder is missing after the
 download fails the report.
 
+### install-packages
+
+A package manager can wait for a slow or silent mirror until the job's limit cancels the job: dnf, for
+one, stays with a mirror that sends 1000 bytes a second. This action goes on to the next mirror and
+ends before the job does, with a message. It uses the package manager the system has (dnf5, apt, apk,
+pacman, zypper or xbps) and needs only `sh`, so it works as the first step of a job, before the
+checkout, in a container that has neither git nor Python. Installing needs root or `sudo`; without
+packages the step needs neither.
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `packages` | `""` | Space or newline separated packages, by the names this system gives them. Empty: only leave `ci-install`. |
+| `timeout-minutes` | `""` | The job's `timeout-minutes`, from which the limits below follow. Empty: not known, so each installation has 25 minutes for its downloads and 3 more. |
+| `download-seconds`, `install-seconds` | `""` | The time for the downloads and for the installation of these packages, if less is left. |
+| `missing-index` | `fail` | What an index is that apt cannot load from two mirrors. `fail`: an error, also with Ubuntu 20.04's apt, which has no such option itself. `accept`: a warning that names it. |
+
+It leaves the command `ci-install PACKAGE...` on `PATH` for the steps after it, in `$RUNNER_TEMP`. Call
+it without `sudo`, which would not find it: it calls `sudo` itself. Every job of
+cpp.yml (before `bootstrap`), python.yml, node.yml and gradle.yml has it, so a set-up script can use it
+in place of `dnf install`, `apt-get update && apt-get install` and the others:
+
+```yaml
+    with:
+      container: fedora:45@sha256:<digest>
+      bootstrap: ci-install git python3 bash
+      setup: ci-install gcc-c++ cmake ninja-build ccache
+```
+
+In a job of your own, it is the first step:
+
+```yaml
+    container: fedora:45@sha256:<digest>
+    steps:
+      - uses: shreyasajj/ci/actions/install-packages@latest
+        with:
+          packages: git python3 bash
+      - uses: actions/checkout@<sha> # v7.0.1
+```
+
+A script that starts a container of its own mounts the command there:
+`--volume "$(command -v ci-install):/usr/local/bin/ci-install:ro"`. Nobody tells it there how long the job
+is; `--env CI_JOB_MINUTES=<minutes>` says how much of the job is left.
+
+What it does:
+
+- **Four attempts**, each at the next mirror. After two, no mirror is fast enough, so the last two take
+  a slow one. Packages that are complete stay for the next attempt, and a download that arrives at more
+  than 200 KiB/s goes on.
+- **Downloads first, then the installation**, as two commands, so that no limit stops a package manager
+  half way. Downloads end 5 minutes before the job does, or after three quarters of the time that is
+  left if that is earlier; an installation 2 minutes before, or after nine tenths.
+- **It fails** when a package cannot be downloaded or installed, with the package manager's own exit
+  status (1 after a time limit), and lists the mirrors it gave up and why. What is not the fault of a
+  mirror does not change the mirror: a package that does not exist fails at once, unless an index did not
+  arrive that might have it, and so does everything else with apt, such as packages that conflict.
+- Recommended and weak packages are not installed.
+
+| | Slow mirror | Silent mirror | Documented in |
+| --- | --- | --- | --- |
+| dnf | `minrate` 200 KiB/s for `timeout` 10 s | the same | [dnf5.conf(5)](https://dnf5.readthedocs.io/en/latest/dnf5.conf.5.html) |
+| zypper | `download.min_download_speed` 200 KiB/s for `download.min_download_speed_time` 10 s | the same, `download.connect_timeout` 10 s | [zypp.conf(5)](https://github.com/openSUSE/libzypp/blob/master/zypp/doc/zypp.conf.5.txt) |
+| apt | no such setting: an attempt ends after 2 minutes | `Acquire::http::Timeout` 10 s for each file, then the next of a `mirror+file:` list | [apt-transport-http(1)](https://manpages.debian.org/unstable/apt/apt-transport-http.1.en.html), [apt-transport-mirror(1)](https://manpages.debian.org/unstable/apt/apt-transport-mirror.1.en.html) |
+| apk | no such setting: 2 minutes | `timeout` 10 s | [apk(8)](https://gitlab.alpinelinux.org/alpine/apk-tools/-/blob/master/doc/apk.8.scd) |
+| pacman | no such setting: 2 minutes | fixed, 1 byte/s for 10 s, then the next `Server` | [pacman.conf(5)](https://man.archlinux.org/man/pacman.conf.5) |
+| xbps | no such setting: 2 minutes | no such setting either | [xbps-install(1)](https://man.voidlinux.org/xbps-install.1) |
+
+It leaves no change on the system: sources and settings are afterwards what they were. While it runs, apt
+gets a copy of the sources in which Ubuntu's and Debian's own addresses are a list of three mirrors, once
+the first one has failed (on the runner its own list, in another order). The next call goes on with the
+mirror the last one ended with. The indexes it loaded stay, so a later `apt-get install` needs no update.
+Chimera Linux has one mirror, which is asked again. dnf 4 does not read the settings, so there only the
+time limits work.
+
 ### python-setup, node-setup, gradle-setup, job-env
 
 The set-up steps of the language workflows, for hand-written jobs. `job-env` sets `env` lines and
-installs `apt-packages`; the others run it first.
+installs `apt-packages`; the others run it first and pass it their `timeout-minutes` too: give the
+job's own, from which the limits follow.
 
 | Action | Inputs (defaults) | Does |
 | --- | --- | --- |
-| `job-env` | `env`, `apt-packages` | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages. |
+| `job-env` | `env`, `apt-packages`, `timeout-minutes` | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages and leaves `ci-install` ([install-packages](#install-packages)). |
 | `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source`, `pip-cache` (`false`), `pip-cache-paths` | Sets up Python and runs `install`, with pip's downloads [cached](#caches) if asked; with `coverage-source`, installs pytest-cov when missing (pinned in `requirements-cov.txt`) and outputs `cov-args` (`--cov=<path>` per path). |
 | `node-setup` | `node-version` (`24`), `apt-packages`, `env`, `install` (`npm ci`), `working-directory` (`.`) | Sets up Node.js (no package cache) and runs `install`. |
 | `gradle-setup` | `java-version` (`21`), `android-sdk-packages`, `apt-packages`, `env` | Sets up Temurin, the Android SDK when packages are given, and Gradle with a cache written only on the default branch. |
@@ -1449,6 +1523,8 @@ started by hand on the default branch, the rotation must go on from its own stat
 `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
+`selftest-install.yml` runs on pull requests: `install-packages` on each system it knows and on the
+runners, and, with `examples/mirrors`, from mirrors that are slow, silent or without an index.
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
 against `readelf` and `nm` on the runner's libraries, and `workflow-policy` on this repository, where
