@@ -45,7 +45,7 @@ runs:
       run: | # zizmor: ignore[github-env]
         script="$GITHUB_ACTION_PATH/../../scripts/ci_install.sh"
         place="$RUNNER_TEMP/ci-install"
-        # The runner writes this file when the job begins.
+        # The runner writes this file before the first step.
         CI_JOB_START="$(date -r "$GITHUB_EVENT_PATH" +%s 2> /dev/null || true)"
         export CI_JOB_START
         if [ -z "$CI_JOB_MINUTES" ] && [ -r "$place/job-end" ]; then

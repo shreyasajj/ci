@@ -52,6 +52,8 @@ jobs:
         with:
           packages: ${{ matrix.packages || 'git python3' }}
           timeout-minutes: 15
+      - name: When the job began, before the image was fetched
+        run: echo "BEGAN at $(($(cat "$RUNNER_TEMP/ci-install/job-end") - 900)), now it is $(date +%s)"
       - name: Check the packages
         run: |
           git --version
@@ -91,6 +93,7 @@ jobs:
           echo "$RUNNER_TEMP/fake" >> "$GITHUB_PATH"
           dpkg-query -W > "$RUNNER_TEMP/packages"
           find /etc/apt -type f -exec sha256sum {} + | sort > "$RUNNER_TEMP/sources"
+          sleep 5
           touch "$RUNNER_TEMP/noted"
       # With a sudo that fails: nothing may call it.
       - name: Without packages
@@ -101,8 +104,8 @@ jobs:
         run: |
           end="$(cat "$RUNNER_TEMP/ci-install/job-end")"
           noted="$(stat -c %Y "$RUNNER_TEMP/noted")"
-          echo "BEGAN: $((noted - end + 900)) s before the first step"
-          test "$((end - 900))" -lt "$noted"
+          echo "BEGAN: $((noted - end + 900)) s before the end of the first step"
+          test "$((end - 900))" -le "$((noted - 5))"
           test "$((end - 900))" -gt "$((noted - 300))"
       - name: Nothing was installed or written outside of the temporary directory
         run: |
