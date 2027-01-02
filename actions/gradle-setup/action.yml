@@ -19,8 +19,8 @@ inputs:
     description: Newline list of KEY=VALUE environment variables for the rest of the job.
     default: ""
   timeout-minutes:
-    description: The job's timeout-minutes, before which installing apt packages ends.
-    default: "30"
+    description: The job's timeout-minutes, before which the installation ends (actions/install-packages).
+    default: ""
 runs:
   using: composite
   steps:

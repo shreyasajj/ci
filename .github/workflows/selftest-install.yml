@@ -95,6 +95,15 @@ jobs:
       # With a sudo that fails: nothing may call it.
       - name: Without packages
         uses: $/actions/job-env
+        with:
+          timeout-minutes: 15
+      - name: The job ends when the runner says, not 15 minutes from now
+        run: |
+          end="$(cat "$RUNNER_TEMP/ci-install/job-end")"
+          noted="$(stat -c %Y "$RUNNER_TEMP/noted")"
+          echo "BEGAN: $((noted - end + 900)) s before the first step"
+          test "$((end - 900))" -lt "$noted"
+          test "$((end - 900))" -gt "$((noted - 300))"
       - name: Nothing was installed or written outside of the temporary directory
         run: |
           test ! -e "$RUNNER_TEMP/sudo.log"
@@ -107,10 +116,8 @@ jobs:
           rm "$RUNNER_TEMP/fake/sudo"
       - name: The command
         run: |
-          before="$(cat "$RUNNER_TEMP/ci-install/deadline")"
           ci-install moreutils
           command -v sponge
-          test "$(cat "$RUNNER_TEMP/ci-install/deadline")" = "$before"
       - name: apt's own files are as they were
         run: find /etc/apt -type f -exec sha256sum {} + | sort | diff "$RUNNER_TEMP/sources" -
       - name: A package that does not exist
@@ -129,6 +136,7 @@ jobs:
         run: |
           echo 'deb [trusted=yes] https://archive.example.invalid/ubuntu stable main' |
             sudo tee /etc/apt/sources.list.d/unreachable.list
+          find /etc/apt -type f -exec sha256sum {} + | sort > "$RUNNER_TEMP/sources"
       - name: With packages
         uses: $/actions/job-env
         with:
@@ -140,6 +148,7 @@ jobs:
           gcovr --version
           ccache --version
           sudo apt-get install -y --no-install-recommends cowsay
+          find /etc/apt -type f -exec sha256sum {} + | sort | diff "$RUNNER_TEMP/sources" -
 
   # A job that installs nothing passes whoever it runs as, and one that does says what it lacks.
   # runner: the user of the runner, who may write to the temporary directory; stranger: one who may not.
@@ -322,6 +331,8 @@ jobs:
           - {system: apt, slowed: first, rate: 0, expected: passes}
           - {system: apt, slowed: all, rate: 120, expected: passes}
           - {system: apt, slowed: all, rate: 0, expected: fails}
+          # One package of 30 MB and more: longer than an attempt, but not slow.
+          - {system: apt, slowed: all, rate: 300, expected: steady, packages: clang}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -342,4 +353,36 @@ jobs:
           SLOWED: ${{ matrix.slowed }}
           RATE: ${{ matrix.rate }}
           EXPECTED: ${{ matrix.expected }}
-        run: bash examples/mirrors/drill.sh "$IMAGE" "$SLOWED" "$RATE" "$EXPECTED"
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          # shellcheck disable=SC2086  # one argument for each package
+          bash examples/mirrors/drill.sh "$IMAGE" "$SLOWED" "$RATE" "$EXPECTED" $PACKAGES
+
+  # An index that does not arrive, and failures no mirror is to blame for, with real versions of apt.
+  apt:
+    name: apt of ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: ubuntu-24.04
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+          - system: ubuntu-26.04
+            image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+          - system: ubuntu-20.04
+            image: ubuntu:20.04@sha256:8feb4d8ca5354def3d8fce243717141ce31e2c428701f6682bd2fafe15388214
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provide ci-install
+        uses: ./actions/install-packages
+      - name: Try it
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash examples/mirrors/apt.sh "$IMAGE"

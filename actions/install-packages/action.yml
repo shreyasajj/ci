@@ -12,20 +12,20 @@ inputs:
     default: ""
   timeout-minutes:
     description: >-
-      The job's timeout-minutes. All downloads of the job together end 5 minutes before it (in a job
-      under 20 minutes, a quarter of it), an installation 2 minutes before it. The first use in a job
-      counts.
-    default: "30"
+      The job's timeout-minutes. Downloads end 5 minutes before the job does (or when three quarters of
+      the time that is left are over), an installation 2 minutes before it (nine tenths). Empty: not
+      known, so each installation has 25 minutes for its downloads and 3 more.
+    default: ""
   download-seconds:
-    description: The time for all downloads of the job together, instead of what timeout-minutes gives.
+    description: The time for the downloads of these packages, if less is left.
     default: ""
   install-seconds:
-    description: The time for the installation of these packages, instead of what timeout-minutes gives.
+    description: The time for the installation of these packages, if less is left.
     default: ""
   missing-index:
     description: >-
-      What a package index that apt cannot load is: fail (the attempt fails, as for apt-get update
-      --error-on=any) or accept (a warning, as for apt-get update alone).
+      What a package index that apt cannot load is, after another mirror was asked: fail, or accept (a
+      warning that names it, as for apt-get update alone).
     default: fail
 runs:
   using: composite
@@ -38,16 +38,25 @@ runs:
         CI_DOWNLOAD_SECONDS: ${{ inputs.download-seconds }}
         CI_INSTALL_SECONDS: ${{ inputs.install-seconds }}
         CI_MISSING_INDEX: ${{ inputs.missing-index }}
-      # What goes into GITHUB_PATH is the runner's own RUNNER_TEMP, nothing a caller or a pull request sets.
+      # GITHUB_PATH gets the runner's own RUNNER_TEMP and, in a container, also the PATH this step has.
+      # That is the one the later steps would have anyway: the image's, and what earlier steps have added
+      # through the same file. Whoever could change it here could do so already, and no text of a pull
+      # request or of an input of this action is in it.
       run: | # zizmor: ignore[github-env]
         script="$GITHUB_ACTION_PATH/../../scripts/ci_install.sh"
         place="$RUNNER_TEMP/ci-install"
+        # The runner writes this file when the job begins.
+        CI_JOB_START="$(date -r "$GITHUB_EVENT_PATH" +%s 2> /dev/null || true)"
+        export CI_JOB_START
+        if [ -z "$CI_JOB_MINUTES" ] && [ -r "$place/job-end" ]; then
+          CI_JOB_END="$(cat "$place/job-end")"
+          export CI_JOB_END
+        fi
         set -f
         # shellcheck disable=SC2086  # one argument for each package
         set -- $PACKAGES
         # Neither needs root: a job that installs nothing must not fail for the lack of it.
         if [ -w "$RUNNER_TEMP" ] && [ -w "$GITHUB_PATH" ] && sh "$script" --place "$place"; then
-          script="$place/bin/ci-install"
           case ":$PATH:" in
             *":$place/bin:"*) ;;
             # In a container the runner puts the entry before the PATH the image names, and an image

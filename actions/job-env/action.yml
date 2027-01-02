@@ -11,7 +11,7 @@ inputs:
     default: ""
   timeout-minutes:
     description: The job's timeout-minutes, before which the installation ends (actions/install-packages).
-    default: "30"
+    default: ""
 runs:
   using: composite
   steps:

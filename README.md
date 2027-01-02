@@ -1368,9 +1368,9 @@ packages the step needs neither.
 | Input | Default | Description |
 | --- | --- | --- |
 | `packages` | `""` | Space or newline separated packages, by the names this system gives them. Empty: only leave `ci-install`. |
-| `timeout-minutes` | `30` | The job's `timeout-minutes`, from which the limits below follow. |
-| `download-seconds`, `install-seconds` | `""` | All downloads of the job together, and the installation of these packages, instead of those limits. |
-| `missing-index` | `fail` | `accept`: an index apt cannot load is a warning, as for `apt-get update` alone. |
+| `timeout-minutes` | `""` | The job's `timeout-minutes`, from which the limits below follow. Empty: not known, so each installation has 25 minutes for its downloads and 3 more. |
+| `download-seconds`, `install-seconds` | `""` | The time for the downloads and for the installation of these packages, if less is left. |
+| `missing-index` | `fail` | What an index is that apt cannot load from two mirrors. `fail`: an error, also with Ubuntu 20.04's apt, which has no such option itself. `accept`: a warning that names it. |
 
 It leaves the command `ci-install PACKAGE...` on `PATH` for the steps after it, in `$RUNNER_TEMP`. Call
 it without `sudo`, which would not find it: it calls `sudo` itself. Every job of
@@ -1396,20 +1396,21 @@ In a job of your own, it is the first step:
 ```
 
 A script that starts a container of its own mounts the command there:
-`--volume "$(command -v ci-install):/usr/local/bin/ci-install:ro"`. The time then counts from the first
-call in that container; `--env CI_JOB_MINUTES=<minutes>` says how long the job has, if it is not 30.
+`--volume "$(command -v ci-install):/usr/local/bin/ci-install:ro"`. Nobody tells it there how long the job
+is; `--env CI_JOB_MINUTES=<minutes>` says how much of the job is left.
 
 What it does:
 
 - **Four attempts**, each at the next mirror. After two, no mirror is fast enough, so the last two take
-  a slow one. Packages that are complete stay for the next attempt.
+  a slow one. Packages that are complete stay for the next attempt, and a download that arrives at more
+  than 200 KiB/s goes on.
 - **Downloads first, then the installation**, as two commands, so that no limit stops a package manager
-  half way. All downloads of a job together end 5 minutes before the job does (in a job under 20
-  minutes, a quarter of it), an installation 2 minutes before. The first use in a job starts the clock; a late one still gets 5
-  minutes, in case the job has a longer limit than was said.
+  half way. Downloads end 5 minutes before the job does, or after three quarters of the time that is
+  left if that is earlier; an installation 2 minutes before, or after nine tenths.
 - **It fails** when a package cannot be downloaded or installed, with the package manager's own exit
-  status (1 after a time limit), and lists the mirrors it gave up and why. A package that does not exist
-  fails at once, with the package manager's message, unless an index did not arrive that might have it.
+  status (1 after a time limit), and lists the mirrors it gave up and why. What is not the fault of a
+  mirror does not change the mirror: a package that does not exist fails at once, unless an index did not
+  arrive that might have it, and so does everything else with apt, such as packages that conflict.
 - Recommended and weak packages are not installed.
 
 | | Slow mirror | Silent mirror | Documented in |
@@ -1421,21 +1422,22 @@ What it does:
 | pacman | no such setting: 2 minutes | fixed, 1 byte/s for 10 s, then the next `Server` | [pacman.conf(5)](https://man.archlinux.org/man/pacman.conf.5) |
 | xbps | no such setting: 2 minutes | no such setting either | [xbps-install(1)](https://man.voidlinux.org/xbps-install.1) |
 
-What it changes on the system: for apt nothing, unless an attempt fails. Then Ubuntu's and Debian's own
-addresses become a list of three mirrors (the runner's list, which it has already, is only put in
-another order); sources of other archives stay as they are. The others also get their next mirror only
-then, but for dnf, apk and zypper the settings above stay for the rest of the job. Chimera Linux has one mirror, which is
-asked again. dnf 4 does not read the settings, so there only the time limits work.
+It leaves no change on the system: sources and settings are afterwards what they were. While it runs, apt
+gets a copy of the sources in which Ubuntu's and Debian's own addresses are a list of three mirrors, once
+the first one has failed (on the runner its own list, in another order). The next call goes on with the
+mirror the last one ended with. The indexes it loaded stay, so a later `apt-get install` needs no update.
+Chimera Linux has one mirror, which is asked again. dnf 4 does not read the settings, so there only the
+time limits work.
 
 ### python-setup, node-setup, gradle-setup, job-env
 
 The set-up steps of the language workflows, for hand-written jobs. `job-env` sets `env` lines and
 installs `apt-packages`; the others run it first and pass it their `timeout-minutes` too: give the
-job's own, if it is not 30.
+job's own, from which the limits follow.
 
 | Action | Inputs (defaults) | Does |
 | --- | --- | --- |
-| `job-env` | `env`, `apt-packages`, `timeout-minutes` (`30`) | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages and leaves `ci-install` ([install-packages](#install-packages)). |
+| `job-env` | `env`, `apt-packages`, `timeout-minutes` | Sets `KEY=VALUE` lines for the rest of the job; installs apt packages and leaves `ci-install` ([install-packages](#install-packages)). |
 | `python-setup` | `python-version` (`3.13`), `apt-packages`, `env`, `install`, `working-directory` (`.`), `coverage-source`, `pip-cache` (`false`), `pip-cache-paths` | Sets up Python and runs `install`, with pip's downloads [cached](#caches) if asked; with `coverage-source`, installs pytest-cov when missing (pinned in `requirements-cov.txt`) and outputs `cov-args` (`--cov=<path>` per path). |
 | `node-setup` | `node-version` (`24`), `apt-packages`, `env`, `install` (`npm ci`), `working-directory` (`.`) | Sets up Node.js (no package cache) and runs `install`. |
 | `gradle-setup` | `java-version` (`21`), `android-sdk-packages`, `apt-packages`, `env` | Sets up Temurin, the Android SDK when packages are given, and Gradle with a cache written only on the default branch. |
@@ -1522,7 +1524,7 @@ started by hand on the default branch, the rotation must go on from its own stat
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).
 `selftest-install.yml` runs on pull requests: `install-packages` on each system it knows and on the
-runners, and, with `examples/mirrors`, from mirrors that are slow or silent.
+runners, and, with `examples/mirrors`, from mirrors that are slow, silent or without an index.
 `selftest-guards.yml` runs on pull requests: `forbid-hosts` and `elf-floor` on files that must fail
 and files that must pass, a python.yml call whose lint job runs only the guard, and the ELF parser
 against `readelf` and `nm` on the runner's libraries, and `workflow-policy` on this repository, where

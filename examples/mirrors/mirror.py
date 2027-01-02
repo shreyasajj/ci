@@ -1,10 +1,12 @@
 """Pass real mirrors on at a limited speed per connection, for the drills of ci-install:
 
     mirror.py KIB_PER_SECOND first|all
+    mirror.py withhold HOST
 
 /http/HOST/PATH and /https/HOST/PATH are that address, slowed down; at speed 0 nothing is ever sent.
 /mirrorlist?QUERY is Fedora's list for it, with this server as its first mirror or as all of them. Its
-names are slow1 to slow4, which the drill gives this machine.
+names are slow1 to slow4, which the drill gives this machine. The second form is HOST itself, on port 80,
+where the indexes of the suites for security updates never arrive and everything else does.
 """
 
 import sys
@@ -16,7 +18,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 8000
 KEPT = ("range", "if-range", "if-modified-since")
 PASSED_ON = ("Content-Type", "Last-Modified", "ETag", "Content-Range", "Accept-Ranges")
-rate, slowed = int(sys.argv[1]) * 1024, sys.argv[2]
+withheld = sys.argv[2] if sys.argv[1] == "withhold" else ""
+rate, slowed = (100_000 if withheld else int(sys.argv[1])) * 1024, sys.argv[2]
 
 
 def fedora_mirrors(query: str) -> bytes:
@@ -38,8 +41,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if not rate:
+        if not rate or (withheld and "-security/" in self.path):
             time.sleep(3600)
+        if withheld:
+            self.path = f"/http/{withheld}{self.path}"
         scheme, rest = self.path.lstrip("/").split("/", 1)
         headers = {name: value for name, value in self.headers.items() if name.lower() in KEPT}
         request = urllib.request.Request(f"{scheme}://{rest}", headers=headers)
@@ -80,4 +85,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 ThreadingHTTPServer.request_queue_size = 64
-ThreadingHTTPServer(("", PORT), Handler).serve_forever()
+ThreadingHTTPServer(("", 80 if withheld else PORT), Handler).serve_forever()

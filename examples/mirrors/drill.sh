@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # What ci-install does when mirrors are slow, in a container of its own on a machine with docker:
-#   drill.sh <image> first|all <KiB/s per connection, 0: silent> passes|fails
+#   drill.sh <image> first|all <KiB/s per connection, 0: silent> passes|steady|fails [package...]
 # first: the first mirror is slow and the others are as they are; all: there is no other.
+# steady: it passes, and no download was given up, because it is not that slow.
 # It must pass or fail as expected and, where it fails, say so within the time it was given.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 image="$1" slowed="$2" rate="$3" expected="$4"
+shift 4
+[ $# != 0 ] || set -- git python3
 seconds=900
-[ "$expected" = passes ] || seconds=150
+[ "$expected" != fails ] || seconds=150
 
 python3 mirror.py "$rate" "$slowed" &
 server=$!
@@ -41,7 +44,7 @@ IN_THE_CONTAINER
 
 started="$(date +%s)"
 status=0
-docker exec drill ci-install git python3 2>&1 | tee drill.log || status=$?
+docker exec drill ci-install "$@" 2>&1 | tee drill.log || status=$?
 took=$(($(date +%s) - started))
 echo "DRILL $image, $slowed at $rate KiB/s: exit status $status after $took s"
 
@@ -53,9 +56,10 @@ if [ "$expected" = fails ]; then
   grep -q slow1 <<< "$named"
 else
   [ "$status" = 0 ]
-  docker exec drill git --version
-  docker exec drill python3 --version
-  if [ "$slowed" = first ]; then
+  docker exec drill "$1" --version
+  if [ "$expected" = steady ]; then
+    if grep 'ci-install: stopped' drill.log; then exit 1; fi
+  elif [ "$slowed" = first ]; then
     grep -q slow1 <<< "$named"
   else
     grep -q 'no mirror is fast enough, so a slow one will do' drill.log
