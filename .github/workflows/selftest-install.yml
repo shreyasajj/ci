@@ -66,7 +66,7 @@ jobs:
           cat missing.log
           test "$status" = 1
           grep no-such-package-anywhere missing.log
-          grep 'could not be downloaded in 4 attempts' missing.log
+          grep 'ci-install: the packages' missing.log
 
   # As the language workflows install: with sudo, beside the archives other companies have there.
   runners:
@@ -129,7 +129,7 @@ jobs:
           - {system: dnf, slowed: all, rate: 0, expected: fails}
           - {system: apt, slowed: first, rate: 60, expected: passes}
           - {system: apt, slowed: first, rate: 0, expected: passes}
-          - {system: apt, slowed: all, rate: 250, expected: passes}
+          - {system: apt, slowed: all, rate: 120, expected: passes}
           - {system: apt, slowed: all, rate: 0, expected: fails}
     runs-on: ubuntu-latest
     timeout-minutes: 25

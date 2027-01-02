@@ -272,7 +272,7 @@ def test_it_becomes_root_or_says_that_it_cannot(tmp_path, sudo):
     (tmp_path / "id").write_text("#!/bin/sh\necho 1000\n")
     (tmp_path / "id").chmod(0o755)
     if sudo:
-        (tmp_path / "sudo").write_text('#!/bin/sh\nfor word; do echo "$word"; done\n')
+        (tmp_path / "sudo").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         (tmp_path / "sudo").chmod(0o755)
     env = {"PATH": str(tmp_path), "CI_JOB_MINUTES": "45", "CI_MISSING_INDEX": "accept"}
     done = subprocess.run(

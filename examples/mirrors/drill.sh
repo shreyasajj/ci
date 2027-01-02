@@ -23,8 +23,9 @@ docker run --detach --name drill --env CI_DOWNLOAD_SECONDS="$seconds" --env SLOW
 docker exec --interactive drill sh -eu <<'IN_THE_CONTAINER'
 slow() { echo "http://slow$1:8000/$(echo "$2" | sed 's#://#/#')"; }
 if command -v dnf; then
-  sed -i 's#^metalink=https://mirrors.fedoraproject.org/metalink?#mirrorlist=http://slow1:8000/mirrorlist?#' \
-    /etc/yum.repos.d/*.repo
+  files="$(grep -rl '^metalink=' /etc/yum.repos.d /etc/distro.repos.d /usr/share/dnf5/repos.d || true)"
+  sed -i 's#^metalink=https://mirrors.fedoraproject.org/metalink?#mirrorlist=http://slow1:8000/mirrorlist?#' $files
+  grep -H 'slow1:8000' $files
   dnf clean all
 elif command -v apt-get; then
   number=0
