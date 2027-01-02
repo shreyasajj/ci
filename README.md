@@ -169,6 +169,79 @@ are skipped).
       artifacts: test/shots/*.png
 ```
 
+### Prepared images
+
+A job in a container installs the same packages on every run. `image.yml` builds a *prepared
+image* instead: a base image pinned by digest with the project's own setup script already run in
+it. The package list stays where it was, in that script; the Dockerfile only runs it:
+
+```dockerfile
+FROM ubuntu:24.04@sha256:<digest>
+COPY setup.sh /opt/ci/
+RUN sh /opt/ci/setup.sh
+```
+
+```yaml
+  image:
+    permissions:
+      contents: read
+      packages: write   # only the job that pushes holds it, and only the default branch pushes
+    uses: shreyasajj/ci/.github/workflows/image.yml@latest
+    with:
+      image: ghcr.io/<owner>/<name>
+      context: ci
+      verify: test -x /opt/tool/bin/tool
+      push: ${{ github.event_name != 'pull_request' }}
+```
+
+Every run builds the image and runs `verify` in it. Only a push to the default branch, a schedule or
+a manual run on it pushes; a pull request, also one from a branch of the repository, never does, and
+asking for it there is an error. The job that runs the Dockerfile holds no `packages: write`: the
+checked image goes to the job that pushes as a file. Nothing secret may be in the build context:
+whoever can pull the image can read all of it.
+
+Jobs name the image by the digest `image.yml` gives back (`ref`), never by a tag. Put the digest in
+one file of the repository and change it only through a pull request (a scheduled run of the caller
+that opens one, with the app token so that CI runs on it): the required checks then test a new
+image before anything depends on it.
+
+A job whose `container:` cannot be pulled does not start, so a job before it asks the registry
+(`actions/resolve-image`) and hands on either the prepared image or the base image the job ran in
+before:
+
+```yaml
+  images:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@<sha>
+      - id: named
+        run: echo "image=$(grep -v '^#' ci/image.txt | head -n 1)" >> "$GITHUB_OUTPUT"
+      - id: image
+        uses: shreyasajj/ci/actions/resolve-image@latest
+        with:
+          image: ${{ steps.named.outputs.image }}
+          fallback: ubuntu:24.04@sha256:<digest>
+
+  build:
+    needs: images
+    runs-on: ubuntu-latest
+    container: ${{ needs.images.outputs.image }}
+    steps:
+      - run: sh ci/setup.sh   # does nothing in an image that this very file prepared
+```
+
+The setup script must tell for itself whether the image is one it prepared, for example by a file
+the Dockerfile's run leaves with a hash of the script: in the base image, and in a prepared image
+of another revision of the script, it installs everything as before. The fallback is a warning in
+the run, never a failure and never a skipped check; the job does all of its work either way. The
+registry is asked without credentials, as a pull request from a fork pulls: a package that is not
+public is the fallback. The extra job costs its start-up time on every run, so prepare an image only
+where the installation it replaces is clearly longer than that and on the longest chain of jobs.
+
 ### Passing files to a level
 
 A level can use files an earlier job of the same run uploaded, such as a build that several jobs
@@ -1095,6 +1168,24 @@ Release step 3: tag and GitHub release with the run's `release-*` artifacts. Cal
 | `move-major-tag` | `false` | Also move `v<major>` to the released commit. |
 | `move-latest-tag` | `false` | Also move `latest` to the released commit, for callers that use `@latest`. |
 
+### image.yml
+
+Builds a prepared image, checks it and, on the default branch only, pushes it
+([Prepared images](#prepared-images)). Jobs `build` (`contents: read`) and `push`
+(`packages: write`, skipped unless the run may push).
+
+| Input | Default | Description |
+| --- | --- | --- |
+| `image` | required | `registry/owner/name` in lower case, without tag or digest. |
+| `context` | `.` | Build context, relative to the repository. |
+| `file` | `""` | Dockerfile; empty: `<context>/Dockerfile`. |
+| `verify` | `""` | Shell command run in the built image, without network, before any push. |
+| `push` | `false` | Push after the check. An error unless the run is a push to the default branch, a schedule or a manual run on it. |
+| `runs-on`, `timeout-minutes` | `ubuntu-latest`, `30` | Runner label and timeout of both jobs. |
+
+Outputs: `pushed` (`true` or `false`) and `ref` (`<image>@sha256:<digest>`, empty when nothing was
+pushed). Each push also gets the tag `run-<run id>-<attempt>`, which never moves.
+
 ### dependabot-automerge.yml
 
 Call it from `on: pull_request` (never `pull_request_target`). Caller permissions:
@@ -1270,6 +1361,18 @@ Needs no permission beyond the job's.
 | `working-directory` | `.` | Directory `context` and `file` are relative to. |
 | `cache-scope` | `level-image-<tag>` | Scope of the cache entries. |
 
+### resolve-image, image-push-guard
+
+`resolve-image` chooses the image of a later job ([Prepared images](#prepared-images)). Inputs:
+`image` (the prepared image as `registry/name@sha256:<digest>`; empty means none), `fallback`
+(required, `image@sha256:<digest>`) and `force-fallback` (`true` for drills). Outputs: `image`,
+`source` (`prepared` or `fallback`) and `prepared` (`true` or `false`). It asks the registry for the
+manifest without credentials, three times when there is no answer, and warns with the reason when it
+falls back. It fails only when the fallback is not pinned by digest. Needs python3.
+
+`image-push-guard` is what image.yml asks before a push: inputs `image`, `push` and
+`default-branch`, output `push`.
+
 ### run-checks
 
 Runs named checks and writes the lint table.
@@ -1429,6 +1532,9 @@ artifacts exist. `selftest-results.yml` runs on pull requests: files passed from
 next, and reports that must pass or fail for `required-results`. `selftest-platforms.yml` runs on pull requests: it plans the pull
 request with `examples/platforms`, tests on what it planned, and does one round of the rotation;
 started by hand on the default branch, the rotation must go on from its own state.
+`selftest-image.yml` runs on pull requests: image.yml builds and checks `examples/image` and pushes
+nothing, the guard refuses a push, and `resolve-image` falls back for an image that is not there, a
+registry that is not there and no image at all; a job then runs in the image it chose.
 `selftest-single.yml` runs on pull requests with only the Python example's unit
 level, so its report has exactly one test and one coverage artifact, and checks the
 `release-artifacts` download with one release artifact and with two (it publishes nothing).

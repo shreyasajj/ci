@@ -1,0 +1,40 @@
+name: Resolve image
+description: >-
+  Choose the image a later job runs in: a prepared image when its registry hands it out to anyone,
+  else the fallback, with a warning that says why. Both are pinned by digest. Never fails because
+  the prepared image is missing: the job that follows then sets itself up. Needs python3.
+inputs:
+  image:
+    description: >-
+      Prepared image as registry/name@sha256:<digest>. Empty means there is none, which is the
+      fallback.
+    default: ""
+  fallback:
+    description: The image the job ran in before there was a prepared one, as image@sha256:<digest>.
+    required: true
+  force-fallback:
+    description: "true: use the fallback without asking the registry, for drills."
+    default: "false"
+outputs:
+  image:
+    description: The image to run in, always pinned by digest.
+    value: ${{ steps.resolve.outputs.image }}
+  source:
+    description: prepared or fallback.
+    value: ${{ steps.resolve.outputs.source }}
+  prepared:
+    description: "true when the prepared image is used, else false."
+    value: ${{ steps.resolve.outputs.prepared }}
+runs:
+  using: composite
+  steps:
+    - name: Ask the registry
+      id: resolve
+      shell: bash
+      env:
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_FALLBACK: ${{ inputs.fallback }}
+        INPUT_FORCE: ${{ inputs.force-fallback }}
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../../scripts/resolve_image.py" --image "$INPUT_IMAGE" \
+          --fallback "$INPUT_FALLBACK" --force-fallback "$INPUT_FORCE"

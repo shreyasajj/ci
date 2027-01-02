@@ -1,0 +1,153 @@
+name: Image
+
+# A prepared image: a pinned base image with a project's setup already run in it, so that jobs
+# pull it instead of installing the same packages every time. Every run builds the image and checks
+# it. Only a run of the default branch that is not a pull request pushes it, and gives back its
+# digest: the caller puts that into a pull request, so the required checks test an image before
+# any job depends on it. Jobs find out whether to use it with actions/resolve-image.
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: >-
+          Name to push to, as registry/owner/name in lower case (ghcr.io/<owner>/<name>), without
+          tag or digest.
+        type: string
+        required: true
+      context:
+        description: Build context, relative to the repository. Keep it small; it is all the image may copy.
+        type: string
+        default: "."
+      file:
+        description: Dockerfile, relative to the repository. Empty means <context>/Dockerfile.
+        type: string
+        default: ""
+      verify:
+        description: >-
+          Shell command (sh -e) run in the built image, without network, before anything is pushed.
+          It should fail when the image is not what the jobs expect. Empty means no check.
+        type: string
+        default: ""
+      push:
+        description: >-
+          Push the image after the check. Refused, as an error, unless the run is a push to the
+          default branch, a schedule or a manual run on it. The calling job needs `packages: write`
+          for it; the job that builds never holds it.
+        type: boolean
+        default: false
+      runs-on:
+        description: Runner label of both jobs.
+        type: string
+        default: ubuntu-latest
+      timeout-minutes:
+        description: Timeout of each job.
+        type: number
+        default: 30
+    outputs:
+      pushed:
+        description: "true when this run pushed the image, else false."
+        value: ${{ jobs.push.outputs.pushed == 'true' && 'true' || 'false' }}
+      ref:
+        description: The pushed image as <image>@sha256:<digest>; empty when nothing was pushed.
+        value: ${{ jobs.push.outputs.ref }}
+
+permissions: {}
+
+jobs:
+  # Runs the Dockerfile, which a pull request can change: it only ever reads.
+  build:
+    name: build
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      push: ${{ steps.guard.outputs.push }}
+    env:
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - name: May this run push
+        id: guard
+        uses: $/actions/image-push-guard
+        with:
+          image: ${{ inputs.image }}
+          push: ${{ inputs.push }}
+          default-branch: ${{ github.event.repository.default_branch }}
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: the image is what its Dockerfile makes today. The labels tie the package to the
+      # repository and say which revision built it. No credentials reach the build.
+      - name: Build
+        env:
+          CONTEXT: ${{ inputs.context }}
+          FILE: ${{ inputs.file }}
+        run: |
+          context="$(realpath -e -- "$CONTEXT")"
+          file="$(realpath -e -- "${FILE:-$CONTEXT/Dockerfile}")"
+          start=$(date +%s)
+          docker build --no-cache --provenance=false --sbom=false \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:candidate" --file "$file" "$context"
+          seconds=$(( $(date +%s) - start ))
+          size=$(docker image inspect --format '{{.Size}}' "$IMAGE:candidate")
+          echo "Built $IMAGE in $seconds s: $size bytes"
+          echo "Built \`$IMAGE\` in $seconds s: $(( size / 1000000 )) MB." >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the image
+        if: inputs.verify != ''
+        env:
+          VERIFY: ${{ inputs.verify }}
+        run: docker run --rm --network none "$IMAGE:candidate" sh -ec "$VERIFY"
+      # The very image that was checked goes on to the job that may push, as a file.
+      - name: Save the image
+        if: steps.guard.outputs.push == 'true'
+        run: docker save --output "$RUNNER_TEMP/image.tar" "$IMAGE:candidate"
+      - name: Hand the image on
+        if: steps.guard.outputs.push == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prepared-image
+          path: ${{ runner.temp }}/image.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  # Runs nothing of the repository: it loads the checked image and pushes it.
+  push:
+    name: push
+    needs: build
+    if: needs.build.outputs.push == 'true'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      packages: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+      ref: ${{ steps.push.outputs.ref }}
+    env:
+      IMAGE: ${{ inputs.image }}
+    steps:
+      - name: Fetch the image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: prepared-image
+          path: ${{ runner.temp }}
+      # One tag per run, which never moves afterwards; jobs name the image by the digest.
+      - name: Push
+        id: push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker load --input "$RUNNER_TEMP/image.tar"
+          tag="run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker tag "$IMAGE:candidate" "$IMAGE:$tag"
+          printf '%s' "$TOKEN" | docker login "${IMAGE%%/*}" --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$tag"
+          docker logout "${IMAGE%%/*}"
+          ref=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$tag" \
+            | grep -E -x "$IMAGE@sha256:[0-9a-f]{64}" | head -n 1)
+          [ -n "$ref" ] || { echo "::error::image: no digest after the push"; exit 1; }
+          printf 'ref=%s\npushed=true\n' "$ref" >> "$GITHUB_OUTPUT"
+          echo "Pushed \`$ref\` (tag \`$tag\`)." >> "$GITHUB_STEP_SUMMARY"

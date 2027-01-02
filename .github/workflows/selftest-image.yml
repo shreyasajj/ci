@@ -1,0 +1,137 @@
+name: Selftest image
+
+# image.yml on examples/image: built and checked, never pushed (a pull request may not, and this
+# workflow never asks). The guard must refuse a push from here, and resolve-image must fall back,
+# with the fallback's digest, when the prepared image does not exist or the registry is not there.
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: selftest-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  build:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image.yml
+    with:
+      image: ghcr.io/shreyasajj/ci-selftest-image
+      context: examples/image
+      verify: grep -x "last stage" /example.txt && test -s /stamp
+
+  built-not-pushed:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Nothing was pushed
+        env:
+          PUSHED: ${{ needs.build.outputs.pushed }}
+          REF: ${{ needs.build.outputs.ref }}
+        run: test "$PUSHED" = false && test -z "$REF"
+
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # This run is a pull request, or a manual run that is made to look like another branch's.
+      - name: A push from here
+        id: refused
+        continue-on-error: true
+        uses: ./actions/image-push-guard
+        with:
+          image: ghcr.io/shreyasajj/ci-selftest-image
+          push: "true"
+          default-branch: not-this-branch
+      - name: Check that it was refused
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+        run: test "$OUTCOME" = failure
+      - name: No push asked for
+        id: quiet
+        uses: ./actions/image-push-guard
+        with:
+          image: ghcr.io/shreyasajj/ci-selftest-image
+          push: "false"
+          default-branch: main
+      - name: Check that it says so
+        env:
+          PUSH: ${{ steps.quiet.outputs.push }}
+        run: test "$PUSH" = false
+
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.missing.outputs.image }}
+    env:
+      FALLBACK: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: An image the registry does not have
+        id: missing
+        uses: ./actions/resolve-image
+        with:
+          image: ghcr.io/shreyasajj/ci-selftest-image@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          fallback: ${{ env.FALLBACK }}
+      - name: A registry that is not there
+        id: unreachable
+        uses: ./actions/resolve-image
+        with:
+          image: registry.invalid/ci/selftest@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          fallback: ${{ env.FALLBACK }}
+      - name: No prepared image named
+        id: none
+        uses: ./actions/resolve-image
+        with:
+          fallback: ${{ env.FALLBACK }}
+      - name: Check that each is the fallback
+        env:
+          MISSING: ${{ steps.missing.outputs.image }} ${{ steps.missing.outputs.source }} ${{ steps.missing.outputs.prepared }}
+          UNREACHABLE: ${{ steps.unreachable.outputs.image }} ${{ steps.unreachable.outputs.source }} ${{ steps.unreachable.outputs.prepared }}
+          NONE: ${{ steps.none.outputs.image }} ${{ steps.none.outputs.source }} ${{ steps.none.outputs.prepared }}
+        run: |
+          for got in "$MISSING" "$UNREACHABLE" "$NONE"; do
+            test "$got" = "$FALLBACK fallback false"
+          done
+      - name: A fallback that is not pinned
+        id: unpinned
+        continue-on-error: true
+        uses: ./actions/resolve-image
+        with:
+          fallback: ubuntu:24.04
+      - name: Check that it failed
+        env:
+          OUTCOME: ${{ steps.unpinned.outcome }}
+        run: test "$OUTCOME" = failure
+
+  # The job a caller writes: it runs in what the job before it resolved, and sets itself up when
+  # that is not a prepared image.
+  consumer:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    container: ${{ needs.resolve.outputs.image }} # zizmor: ignore[unpinned-images]
+    permissions: {}
+    steps:
+      - name: The fallback image, which has no marker of a prepared one
+        run: |
+          grep -q 'VERSION_ID="24.04"' /etc/os-release
+          test ! -e /stamp
+          echo "no prepared image: this job would install its tools now"
