@@ -239,7 +239,9 @@ jobs:
           docker run -d --name before "$image" sleep 900
           docker exec before wget -q -T 30 -O /dev/null https://example.com
       - name: Blackhole the host
-        run: sh scripts/blackhole_hosts.sh workflow_dispatch example.com
+        run: |
+          sh scripts/blackhole_hosts.sh workflow_dispatch example.com
+          sh scripts/blackhole_containers.sh example.com
       - name: Only the host is cut off
         run: bash examples/blackhole/reach.sh blocked example.com
       - name: Also for the container that runs already

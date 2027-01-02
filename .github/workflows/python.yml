@@ -131,7 +131,8 @@ on:
       blackhole-hosts:
         description: >-
           Newline list of full host names (subdomains are other hosts) that the lint and level jobs cannot reach,
-          for outage drills. Refused unless the run is manual or scheduled. Empty means none.
+          nor the image builds and containers they start, for outage drills. The image of image-context is
+          then built without its cache. Refused unless the run is manual or scheduled. Empty means none.
         type: string
         default: ""
       runs-on:
@@ -266,6 +267,7 @@ jobs:
           tag: ${{ inputs.image-tag }}
           target: ${{ inputs.image-target }}
           build-args: ${{ inputs.image-build-args }}
+          no-cache: ${{ inputs.blackhole-hosts != '' }}
           working-directory: ${{ inputs.working-directory }}
       - name: Unit tests
         if: ${{ !cancelled() && steps.first.outcome != 'skipped' && steps.image.outcome != 'failure' && contains(format(' {0} ', inputs.combine-levels), ' lint ') && contains(format(' {0} ', inputs.combine-levels), ' unit ') }}
@@ -370,6 +372,7 @@ jobs:
           tag: ${{ inputs.image-tag }}
           target: ${{ inputs.image-target }}
           build-args: ${{ inputs.image-build-args }}
+          no-cache: ${{ inputs.blackhole-hosts != '' }}
           working-directory: ${{ inputs.working-directory }}
       - name: Unit tests
         id: first
@@ -476,6 +479,7 @@ jobs:
           tag: ${{ inputs.image-tag }}
           target: ${{ inputs.image-target }}
           build-args: ${{ inputs.image-build-args }}
+          no-cache: ${{ inputs.blackhole-hosts != '' }}
           working-directory: ${{ inputs.working-directory }}
       - name: Component tests
         id: first
@@ -568,6 +572,7 @@ jobs:
           tag: ${{ inputs.image-tag }}
           target: ${{ inputs.image-target }}
           build-args: ${{ inputs.image-build-args }}
+          no-cache: ${{ inputs.blackhole-hosts != '' }}
           working-directory: ${{ inputs.working-directory }}
       - name: Integration tests
         uses: $/actions/test-level

@@ -1,7 +1,9 @@
 name: Blackhole hosts
 description: >-
   Make hosts unreachable for the rest of the job, to show in an outage drill that it works without
-  them. Refused unless the run is manual or scheduled. Needs only sh, and root or sudo.
+  them: for its processes and, on a Linux runner, for every image build and container too. Refused
+  unless the run is manual or scheduled. Needs root or sudo; in a job's container only sh, and there
+  it covers that container alone.
 inputs:
   hosts:
     description: Newline list of full host names. Subdomains are other hosts.
@@ -14,3 +16,8 @@ runs:
       env:
         HOSTS: ${{ inputs.hosts }}
       run: sh "$GITHUB_ACTION_PATH/../../scripts/blackhole_hosts.sh" "$GITHUB_EVENT_NAME" "$HOSTS"
+    - name: Cut off image builds and containers
+      shell: sh
+      env:
+        HOSTS: ${{ inputs.hosts }}
+      run: sh "$GITHUB_ACTION_PATH/../../scripts/blackhole_containers.sh" "$HOSTS"
