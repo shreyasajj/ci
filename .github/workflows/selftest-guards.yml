@@ -260,7 +260,7 @@ jobs:
       blackhole-hosts: ""
       lint: |
         everything is reached: bash examples/blackhole/reach.sh open example.com
-        no rule: ! sudo iptables-save | grep -- '--dport 53'
+        no DNS query is redirected: ! sudo iptables-save -t nat | grep -- '--dport 53 '
         no resolver setting: ! test -e /run/systemd/resolved.conf.d/blackhole-hosts.conf
       dependency-review: false
 
