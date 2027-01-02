@@ -491,6 +491,15 @@ def test_the_action_without_packages_needs_neither_root_nor_sudo(tmp_path):
     assert "cannot install a b*: needs root or sudo" in done.stderr
 
 
+def test_in_a_container_the_entry_has_the_whole_path(tmp_path):
+    """The runner knows only the PATH an image names; openSUSE's names none."""
+    temp = tmp_path / "__w/_temp"
+    temp.mkdir(parents=True)
+    (tmp_path / "path").touch()
+    assert act(tmp_path, RUNNER_TEMP=str(temp)).returncode == 0
+    assert (tmp_path / "path").read_text() == f"{temp}/ci-install/bin:{tmp_path}/bin\n"
+
+
 def test_the_action_only_warns_where_it_cannot_leave_the_command(tmp_path):
     done = act(tmp_path)
     assert done.returncode == 0

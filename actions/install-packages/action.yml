@@ -50,7 +50,12 @@ runs:
           script="$place/bin/ci-install"
           case ":$PATH:" in
             *":$place/bin:"*) ;;
-            *) echo "$place/bin" >> "$GITHUB_PATH" ;;
+            # In a container the runner puts the entry before the PATH the image names, and an image
+            # that names none (openSUSE's) would be left with the entry alone. So it has the rest too.
+            *) case "$RUNNER_TEMP" in
+                 */__w/*) echo "$place/bin:$PATH" >> "$GITHUB_PATH" ;;
+                 *) echo "$place/bin" >> "$GITHUB_PATH" ;;
+               esac ;;
           esac
         else
           echo "::warning::this job's user cannot write to $RUNNER_TEMP, so later steps do not have the command ci-install"

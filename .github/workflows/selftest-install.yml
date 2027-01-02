@@ -260,7 +260,7 @@ jobs:
       lint: |
         bootstrapped: git --version && python3 --version && dpkg-query -W ca-certificates
         set up: command -v ci-install && jq --version
-        sources: '! grep -r ci-mirrors /etc/apt'
+        sources: ! grep -r ci-mirrors /etc/apt
 
   # A bootstrap of the caller's own: with the command, and as callers have written it until now.
   cpp-bootstrap:
@@ -283,6 +283,10 @@ jobs:
           - system: ubuntu-24.04-apt
             image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
             bootstrap: apt-get update -qq && apt-get install -y git python3
+          # Its image names no PATH.
+          - system: opensuse-tumbleweed-zypper
+            image: opensuse/tumbleweed:latest@sha256:a86602117460daa69505b8b9f5ceb6c77c2b0f4a5b8b4cf040c476af457bff03
+            bootstrap: zypper --non-interactive install git python3 tar gzip
     permissions:
       contents: read
     uses: ./.github/workflows/cpp.yml
