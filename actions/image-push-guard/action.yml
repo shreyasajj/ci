@@ -1,0 +1,31 @@
+name: Image push guard
+description: >-
+  What image.yml asks before it pushes a prepared image: only a push to the default branch, a
+  schedule or a manual run on it may. Asking for a push from anywhere else fails. Needs only sh.
+inputs:
+  image:
+    description: Name to push to, as registry/owner/name in lower case.
+    required: true
+  push:
+    description: "true when the caller asks for a push, else false."
+    required: true
+  default-branch:
+    description: The repository's default branch.
+    required: true
+outputs:
+  push:
+    description: "true when this run may and should push, else false."
+    value: ${{ steps.guard.outputs.push }}
+runs:
+  using: composite
+  steps:
+    - name: May this run push
+      id: guard
+      shell: sh
+      env:
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_PUSH: ${{ inputs.push }}
+        INPUT_DEFAULT: ${{ inputs.default-branch }}
+      run: |
+        sh "$GITHUB_ACTION_PATH/../../scripts/image_push_guard.sh" "$GITHUB_EVENT_NAME" "$GITHUB_REF" \
+          "$INPUT_DEFAULT" "$INPUT_PUSH" "$INPUT_IMAGE" | tee -a "$GITHUB_OUTPUT"
