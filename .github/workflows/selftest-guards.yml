@@ -278,7 +278,7 @@ jobs:
       blackhole-hosts: |
         example.com
         ghcr.io
-      unit: &reach |
+      unit: |
         python3 - <<'PY'
         import socket
         def reached(host):
@@ -300,7 +300,7 @@ jobs:
     with:
       name: blackhole-runner
       blackhole-hosts: example.com
-      unit: *reach
+      unit: bash examples/blackhole/reach.sh blocked example.com
 
   blackhole-python:
     if: github.event_name == 'workflow_dispatch'
