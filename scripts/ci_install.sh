@@ -2,12 +2,13 @@
 # Install packages without waiting for a slow mirror, in a container or on the runner:
 #
 #   ci-install PACKAGE...        install them, or fail and name the mirrors that were given up
-#   ci_install.sh --place        put this file in /usr/local/bin as ci-install and start the clock
+#   ci_install.sh --place DIR    put this file in DIR/bin as ci-install and start the clock
 #
-# As root, or with sudo. It uses the package manager the system has. What does not arrive in time is
+# To install, it needs root or sudo, which it calls itself. It uses the package manager the system has. What does not arrive in time is
 # tried again at another mirror, four times in all; after two, no mirror is fast enough, so the last
-# two attempts take what there is. What is complete stays for the next attempt. Whatever cannot be
-# installed fails.
+# two attempts take what there is. What is complete stays for the next attempt. A package that does not
+# exist fails at once, unless an index is missing that might have it. Whatever cannot be installed fails,
+# with the status of the package manager.
 #
 #            a slow mirror                  a silent one              the next mirror
 #   dnf      minrate                        timeout                   at once, of Fedora's list
@@ -40,16 +41,6 @@ set -eu
 
 root=${CI_INSTALL_ROOT:-}  # for the tests of this file
 
-if [ "$(id -u)" != 0 ] && [ -z "$root" ]; then
-    command -v sudo >/dev/null || {
-        echo "ci-install: needs root or sudo" >&2
-        exit 1
-    }
-    exec sudo -n env CI_JOB_MINUTES="${CI_JOB_MINUTES:-}" CI_DOWNLOAD_SECONDS="${CI_DOWNLOAD_SECONDS:-}" \
-        CI_INSTALL_SECONDS="${CI_INSTALL_SECONDS:-}" CI_ATTEMPT_SECONDS="${CI_ATTEMPT_SECONDS:-}" \
-        CI_MISSING_INDEX="${CI_MISSING_INDEX:-}" sh "$0" "$@"
-fi
-
 job=${CI_JOB_MINUTES:-30}
 case $job in *[!0-9]*) job=30 ;; esac
 job=$((job * 60))
@@ -58,28 +49,41 @@ reserve=$((job / 4))
 download_seconds=${CI_DOWNLOAD_SECONDS:-$((job - reserve))}  # where nothing before has set the end
 attempt_seconds=${CI_ATTEMPT_SECONDS:-120}
 pause=${CI_PAUSE_SECONDS:-20}
-deadline=$root/run/install-deadline
-mirrors=$root/etc/ci-mirrors
-
 start=$(date +%s)
-mkdir -p "$root/run" "$root/etc"
+
+if [ "${1:-}" = --place ]; then
+    mkdir -p "$2/bin"
+    cp "$0" "$2/bin/ci-install"
+    chmod 755 "$2/bin/ci-install"
+    [ -e "$2/deadline" ] || echo "$((start + download_seconds))" >"$2/deadline"
+    exit 0
+fi
+[ $# != 0 ] || {
+    echo "usage: ci-install PACKAGE..." >&2
+    exit 2
+}
+
+if [ "$(id -u)" != 0 ] && [ -z "$root" ]; then
+    command -v sudo >/dev/null || {
+        echo "ci-install: cannot install $*: needs root or sudo, and this job has neither" >&2
+        exit 1
+    }
+    exec sudo -n env CI_JOB_MINUTES="${CI_JOB_MINUTES:-}" CI_DOWNLOAD_SECONDS="${CI_DOWNLOAD_SECONDS:-}" \
+        CI_INSTALL_SECONDS="${CI_INSTALL_SECONDS:-}" CI_ATTEMPT_SECONDS="${CI_ATTEMPT_SECONDS:-}" \
+        CI_MISSING_INDEX="${CI_MISSING_INDEX:-}" sh "$0" "$@"
+fi
+
+# What the calls of a job share: beside the placed command, or of the container it is mounted into.
+state=${0%/*}/..
+[ -e "$state/deadline" ] || state=$root/run/ci-install
+mkdir -p "$state"
+deadline=$state/deadline
+mirrors=$state/mirrors
+
 # A job that still runs 5 minutes after that end has a longer limit than was said: begin anew.
 [ ! -e "$deadline" ] || [ "$start" -le "$(($(cat "$deadline") + 300))" ] || rm -f "$deadline"
 [ -e "$deadline" ] || echo "$((start + download_seconds))" >"$deadline"
 end=$(cat "$deadline")
-
-case ${1:-} in
-    --place)
-        mkdir -p "$root/usr/local/bin"
-        cp "$0" "$root/usr/local/bin/ci-install"
-        chmod 755 "$root/usr/local/bin/ci-install"
-        exit 0
-        ;;
-    "")
-        echo "usage: ci-install PACKAGE..." >&2
-        exit 2
-        ;;
-esac
 
 for manager in dnf apk pacman zypper xbps apt none; do
     case $manager in
@@ -97,6 +101,7 @@ done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 touch "$work/output" "$work/given-up"
+code=1  # the exit status of a failure
 
 # edit EXPRESSION FILE...: sed in place, the same with every sed.
 edit() {
@@ -208,12 +213,13 @@ use_mirrors() {
 
 # The file with the settings; it also says what an earlier run has settled on. apt's is not where apt
 # reads it by itself: a later apt-get of the job's own keeps the settings the image has.
+# Where the packages come from only changes once an attempt has failed.
 case $manager in
     dnf) settings=$root/etc/dnf/libdnf5.conf.d/90-ci-mirrors.conf ;;
     apk) settings=$root/etc/apk/config ;;
     zypper) settings=$root/etc/zypp/zypp.conf.d/90-ci-mirrors.conf ;;
-    apt) settings=$root/etc/apt/ci-install.conf ;;
-    pacman | xbps) settings=$root/run/ci-mirrors-settled ;;
+    apt) settings=$state/apt.conf ;;
+    pacman | xbps) settings=$state/settled ;;
 esac
 
 strict() {
@@ -237,9 +243,8 @@ patient() {
     case $manager in
         dnf) printf '[main]\nmax_parallel_downloads=10\n' ;;
         zypper) printf '[main]\n' ;;
-        # A retry asks every mirror again, as the next attempt does. The list that is cleared has only
-        # the questions debconf would ask beforehand, 10 seconds for nothing without someone to answer.
-        apt) printf 'Acquire::Retries "0";\n#clear DPkg::Pre-Install-Pkgs;\n' ;;
+        # A retry asks every mirror again, as the next attempt does.
+        apt) printf 'Acquire::Retries "0";\n' ;;
     esac
 }
 
@@ -247,7 +252,6 @@ if [ ! -e "$settings" ]; then
     mkdir -p "${settings%/*}"
     strict >"$settings"
     [ "$manager" = dnf ] || known_mirrors >"$mirrors"
-    use_mirrors
 fi
 # Whether an earlier run has found no fast mirror.
 slow=
@@ -263,20 +267,67 @@ limited() {
         status=0
         timeout -k 10 "$seconds" "$@" || status=$?
         echo "$status" >"$work/status"
-    } 2>&1 | tee -a "$work/output"
+    } 2>&1 | tee -a "$work/output" "$work/attempt"
     status=$(cat "$work/status")
     # busybox's timeout gives 143 where the other one gives 124.
     case $status in
         0) return 0 ;;
-        124 | 137 | 143) reason="stopped after $seconds seconds" ;;
-        *) reason="$1 failed with status $status" ;;
+        124 | 137 | 143)
+            reason="stopped after $seconds seconds"
+            code=1
+            ;;
+        *)
+            reason="$1 failed with status $status"
+            code=$status
+            ;;
     esac
     echo "ci-install: $reason" >&2
     return 1
 }
 
-# Not the image's directory: its apt empties that at each update.
-archives=$root/var/cache/ci-archives
+# absent: whether the last attempt failed because a package does not exist. It shows what the package
+# manager said. An index that did not arrive might have it, so then it is not known.
+absent() {
+    unsure=
+    case $manager in
+        dnf)
+            no='^No match for argument'
+            unsure='Failed to (download|load)|repomd\.xml'
+            ;;
+        apk)
+            no='\(no such package\)'
+            unsure='^WARNING: .*(fetch|open|updat)'
+            ;;
+        pacman)
+            no='^error: target not found'
+            unsure='failed (to synchronize|retrieving)'
+            ;;
+        zypper)
+            no="^No provider of '"
+            unsure='Skipping repository|not been refreshed'
+            ;;
+        xbps)
+            no='not found in repository pool'
+            unsure='\[reposync\].*fail|[Ff]ailed to fetch'
+            ;;
+        apt)
+            no="^E: (Unable to locate package|Couldn't find any package|Package .* has no installation"
+            no="$no candidate|Version .* was not found)"
+            unsure='Failed to fetch|index files failed'
+            ;;
+    esac
+    ! grep -Eq "$unsure" "$work/attempt" || return 1
+    grep -E "$no" "$work/attempt" >"$work/absent" || return 1
+    cat "$work/absent" >&2
+}
+
+# An image's apt that empties its directory at each update would lose what an attempt has completed.
+archives=$root/var/cache/apt/archives
+own_archives=
+if [ "$manager" = apt ] && [ -e "$root/etc/apt/apt.conf.d/docker-clean" ]; then
+    archives=$root/var/cache/ci-archives
+    own_archives=1
+fi
 
 download() {
     limit=$1
@@ -302,7 +353,7 @@ download() {
             # What --error-on=any sets, which Ubuntu 20.04's apt would refuse; it ignores this.
             any=-oAPT::Update::Error-Mode=any
             [ "${CI_MISSING_INDEX:-}" != accept ] || any=
-            limited "$limit" apt-get -c "$settings" update -qq ${any:+"$any"} || return 1
+            limited "$limit" apt-get -c "$settings" update ${any:+"$any"} || return 1
             limit=$((limit - ($(date +%s) - before)))
             [ "$limit" -gt 0 ] || limit=1
             limited "$limit" apt-get -c "$settings" install -y --no-install-recommends --download-only \
@@ -354,7 +405,7 @@ failed() {
     echo "ci-install: the packages could not be downloaded in $1 attempts and" \
         "$(($(date +%s) - start)) seconds. Downloads given up, by mirror:" >&2
     given_up >&2
-    exit 1
+    exit "$code"
 }
 
 attempt=1
@@ -367,8 +418,13 @@ while
         *:1) left=$((left / 2 + 1)) ;;
         *) [ "$left" -le "$attempt_seconds" ] || left=$attempt_seconds ;;
     esac
+    : >"$work/attempt"
     ! download "$left" "$@"
 do
+    ! absent || {
+        echo "ci-install: that does not exist here, so no other mirror is asked" >&2
+        exit "$code"
+    }
     [ "$manager" = dnf ] || echo "$(sed 1q "$mirrors")  $reason" >>"$work/given-up"
     [ "$attempt" != 4 ] && [ "$((end - $(date +%s)))" -gt "$pause" ] || failed "$attempt"
     sleep "$pause"
@@ -385,6 +441,6 @@ given_up
 
 install "$@" || {
     echo "ci-install: the packages were downloaded but could not be installed" >&2
-    exit 1
+    exit "$code"
 }
-[ "$manager" != apt ] || rm -rf "$archives"
+[ -z "$own_archives" ] || rm -rf "$archives"

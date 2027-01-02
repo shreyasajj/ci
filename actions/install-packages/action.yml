@@ -3,7 +3,7 @@ description: >-
   Install packages with the package manager of the job's container or of the runner, without waiting
   for a slow or silent mirror: it goes on to the next one, and it ends before the job's limit would
   cancel the job. Leaves the same as the command ci-install for the steps after it. Needs only sh,
-  so it works as the first step, before the checkout. Needs root or sudo.
+  so it works as the first step, before the checkout. Only installing needs root or sudo.
 inputs:
   packages:
     description: >-
@@ -38,12 +38,21 @@ runs:
         CI_DOWNLOAD_SECONDS: ${{ inputs.download-seconds }}
         CI_INSTALL_SECONDS: ${{ inputs.install-seconds }}
         CI_MISSING_INDEX: ${{ inputs.missing-index }}
-      run: |
+      # What goes into GITHUB_PATH is the runner's own RUNNER_TEMP, nothing a caller or a pull request sets.
+      run: | # zizmor: ignore[github-env]
         script="$GITHUB_ACTION_PATH/../../scripts/ci_install.sh"
+        place="$RUNNER_TEMP/ci-install"
         set -f
         # shellcheck disable=SC2086  # one argument for each package
         set -- $PACKAGES
-        if ! sh "$script" --place; then
-          echo "::warning::the command ci-install is not available in this job"
+        # Neither needs root: a job that installs nothing must not fail for the lack of it.
+        if [ -w "$RUNNER_TEMP" ] && [ -w "$GITHUB_PATH" ] && sh "$script" --place "$place"; then
+          script="$place/bin/ci-install"
+          case ":$PATH:" in
+            *":$place/bin:"*) ;;
+            *) echo "$place/bin" >> "$GITHUB_PATH" ;;
+          esac
+        else
+          echo "::warning::this job's user cannot write to $RUNNER_TEMP, so later steps do not have the command ci-install"
         fi
         [ $# = 0 ] || sh "$script" "$@"

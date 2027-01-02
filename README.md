@@ -1361,8 +1361,9 @@ download fails the report.
 A package manager can wait for a slow or silent mirror until the job's limit cancels the job: dnf, for
 one, stays with a mirror that sends 1000 bytes a second. This action goes on to the next mirror and
 ends before the job does, with a message. It uses the package manager the system has (dnf5, apt, apk,
-pacman, zypper or xbps) and needs only `sh`, and root or `sudo`, so it works as the first step of a
-job, before the checkout, in a container that has neither git nor Python.
+pacman, zypper or xbps) and needs only `sh`, so it works as the first step of a job, before the
+checkout, in a container that has neither git nor Python. Installing needs root or `sudo`; without
+packages the step needs neither.
 
 | Input | Default | Description |
 | --- | --- | --- |
@@ -1371,7 +1372,8 @@ job, before the checkout, in a container that has neither git nor Python.
 | `download-seconds`, `install-seconds` | `""` | All downloads of the job together, and the installation of these packages, instead of those limits. |
 | `missing-index` | `fail` | `accept`: an index apt cannot load is a warning, as for `apt-get update` alone. |
 
-It leaves the command `ci-install PACKAGE...` in `/usr/local/bin` for the steps after it. Every job of
+It leaves the command `ci-install PACKAGE...` on `PATH` for the steps after it, in `$RUNNER_TEMP`. Call
+it without `sudo`, which would not find it: it calls `sudo` itself. Every job of
 cpp.yml (before `bootstrap`), python.yml, node.yml and gradle.yml has it, so a set-up script can use it
 in place of `dnf install`, `apt-get update && apt-get install` and the others:
 
@@ -1404,8 +1406,9 @@ What it does:
 - **Downloads first, then the installation**, as two commands, so that no limit stops a package manager
   half way. All downloads of a job together end 5 minutes before the job does (in a job under 20
   minutes, a quarter of it), an installation 2 minutes before. The first use in a job starts the clock.
-- **It fails** when a package does not exist or cannot be downloaded or installed, and lists the mirrors
-  it gave up and why. A name that does not exist takes four attempts too, about a minute longer.
+- **It fails** when a package cannot be downloaded or installed, with the package manager's own exit
+  status (1 after a time limit), and lists the mirrors it gave up and why. A package that does not exist
+  fails at once, with the package manager's message, unless an index did not arrive that might have it.
 - Recommended and weak packages are not installed.
 
 | | Slow mirror | Silent mirror | Documented in |
@@ -1417,10 +1420,10 @@ What it does:
 | pacman | no such setting: 2 minutes | fixed, 1 byte/s for 10 s, then the next `Server` | [pacman.conf(5)](https://man.archlinux.org/man/pacman.conf.5) |
 | xbps | no such setting: 2 minutes | no such setting either | [xbps-install(1)](https://man.voidlinux.org/xbps-install.1) |
 
-What it changes on the system: Ubuntu's and Debian's own addresses become a list of three mirrors, the
-image's own first (the runner's list, which it has already, is only put in another order); sources of
-other archives stay as they are. Later calls of `apt-get` keep the image's other settings. For dnf, apk
-and zypper the settings above stay for the rest of the job. Chimera Linux has one mirror, which is
+What it changes on the system: for apt nothing, unless an attempt fails. Then Ubuntu's and Debian's own
+addresses become a list of three mirrors (the runner's list, which it has already, is only put in
+another order); sources of other archives stay as they are. The others also get their next mirror only
+then, but for dnf, apk and zypper the settings above stay for the rest of the job. Chimera Linux has one mirror, which is
 asked again. dnf 4 does not read the settings, so there only the time limits work.
 
 ### python-setup, node-setup, gradle-setup, job-env

@@ -253,7 +253,7 @@ jobs:
         env: &bootstrap
           BOOTSTRAP: >-
             ${{ inputs.bootstrap == 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3'
-            && 'CI_MISSING_INDEX=accept /usr/local/bin/ci-install ca-certificates git python3' || inputs.bootstrap }}
+            && 'CI_MISSING_INDEX=accept ci-install ca-certificates git python3' || inputs.bootstrap }}
         run: sh -ec "$BOOTSTRAP"
       - name: Check combine-levels
         if: inputs.combine-levels != ''

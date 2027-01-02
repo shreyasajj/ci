@@ -128,7 +128,16 @@ IMAGE_OF = {"apk": "alpine", "zypper": "opensuse", "pacman": "arch", "xbps": "vo
 
 @pytest.fixture
 def run(tmp_path):
-    def run(download="true", install="true", manager="dnf", image="", update="true", args=("a", "b"), **env):
+    def run(
+        download="true",
+        install="true",
+        manager="dnf",
+        image="",
+        update="true",
+        args=("a", "b"),
+        script=SCRIPT,
+        **env,
+    ):
         programs = tmp_path / "bin"
         programs.mkdir(exist_ok=True)
         for tool in TOOLS:
@@ -155,7 +164,7 @@ def run(tmp_path):
         calls = tmp_path / "calls"
         calls.unlink(missing_ok=True)
         done = subprocess.run(
-            [programs / "sh", SCRIPT, *args], check=False, env=env, capture_output=True, text=True, timeout=60
+            [programs / "sh", script, *args], check=False, env=env, capture_output=True, text=True, timeout=60
         )
         return done, calls.read_text().splitlines() if calls.exists() else []
 
@@ -167,7 +176,7 @@ def settings(tmp_path):
 
 
 def downloads_end_in(tmp_path):
-    return int((tmp_path / "run/install-deadline").read_text()) - time.time()
+    return int((tmp_path / "run/ci-install/deadline").read_text()) - time.time()
 
 
 def written_by(function, manager):
@@ -214,8 +223,8 @@ def test_it_fails_in_time_and_names_the_mirrors(run):
 
 @pytest.mark.parametrize("left, calls", [(-5, 0), (2, 1)])
 def test_the_end_an_earlier_step_has_set_counts(run, tmp_path, left, calls):
-    (tmp_path / "run").mkdir()
-    (tmp_path / "run/install-deadline").write_text(f"{int(time.time()) + left}\n")
+    (tmp_path / "run/ci-install").mkdir(parents=True)
+    (tmp_path / "run/ci-install/deadline").write_text(f"{int(time.time()) + left}\n")
     done, called = run("exec sleep 50")
     assert done.returncode == 1
     assert "could not be downloaded in" in done.stderr
@@ -223,8 +232,8 @@ def test_the_end_an_earlier_step_has_set_counts(run, tmp_path, left, calls):
 
 
 def test_a_job_that_outlives_that_end_had_a_longer_limit(run, tmp_path):
-    (tmp_path / "run").mkdir()
-    (tmp_path / "run/install-deadline").write_text(f"{int(time.time()) - 400}\n")
+    (tmp_path / "run/ci-install").mkdir(parents=True)
+    (tmp_path / "run/ci-install/deadline").write_text(f"{int(time.time()) - 400}\n")
     done, _ = run()
     assert done.returncode == 0, done.stderr
     assert 1400 < downloads_end_in(tmp_path) <= 1500
@@ -235,7 +244,7 @@ def test_a_job_that_outlives_that_end_had_a_longer_limit(run, tmp_path):
 )
 def test_the_downloads_end_before_the_job_does(run, tmp_path, minutes, seconds):
     """Otherwise the job is cancelled without the message. Placing the command starts the clock."""
-    done, calls = run(args=["--place"], JOB_MINUTES=minutes)
+    done, calls = run(args=["--place", tmp_path / "run/ci-install"], JOB_MINUTES=minutes)
     assert done.returncode == 0, done.stderr
     assert calls == []
     assert seconds - 20 < downloads_end_in(tmp_path) <= seconds
@@ -247,10 +256,19 @@ def test_the_first_attempts_leave_most_of_the_time_to_the_last():
 
 
 def test_the_placed_command_installs(run, tmp_path):
-    run(args=["--place"])
-    command = tmp_path / "usr/local/bin/ci-install"
+    """What the calls of the job share is beside it; a second placing keeps the end of the downloads."""
+    place = tmp_path / "temp/ci-install"
+    run(args=["--place", place], JOB_MINUTES=10)
+    deadline = (place / "deadline").read_text()
+    run(args=["--place", place], JOB_MINUTES=60)
+    command = place / "bin/ci-install"
     assert command.stat().st_mode & 0o111 == 0o111
     assert command.read_text() == SCRIPT.read_text()
+    done, calls = run(script=command, manager="apt")
+    assert done.returncode == 0, done.stderr
+    assert calls[-1].endswith(" a b")
+    assert (place / "deadline").read_text() == deadline
+    assert not (tmp_path / "run").exists() and not (tmp_path / "etc/apt/ci-mirrors.txt").exists()
 
 
 def test_nothing_to_install_is_a_mistake(run):
@@ -267,7 +285,7 @@ def test_an_unknown_system_is_said(run):
 
 @pytest.mark.parametrize("sudo", [True, False])
 def test_it_becomes_root_or_says_that_it_cannot(tmp_path, sudo):
-    for tool in ("sh", "env"):
+    for tool in ("sh", "env", "date"):
         (tmp_path / tool).symlink_to(shutil.which(tool))
     (tmp_path / "id").write_text("#!/bin/sh\necho 1000\n")
     (tmp_path / "id").chmod(0o755)
@@ -279,7 +297,7 @@ def test_it_becomes_root_or_says_that_it_cannot(tmp_path, sudo):
         [tmp_path / "sh", SCRIPT, "a", "b*"], check=False, env=env, capture_output=True, text=True
     )
     if not sudo:
-        assert done.returncode == 1 and "needs root or sudo" in done.stderr
+        assert done.returncode == 1 and "cannot install a b*: needs root or sudo" in done.stderr
         return
     words = done.stdout.splitlines()
     assert words[:2] == ["-n", "env"] and words[-4:] == ["sh", str(SCRIPT), "a", "b*"]
@@ -289,7 +307,7 @@ def test_it_becomes_root_or_says_that_it_cannot(tmp_path, sudo):
     assert {word.split("=")[0] for word in words[2:-4]} == read
 
 
-def test_a_missing_package_still_fails_after_four_attempts(run):
+def test_a_failure_without_a_reason_takes_four_attempts(run):
     done, calls = run("exit 1")
     assert done.returncode == 1
     assert "dnf failed with status 1" in done.stderr
@@ -301,18 +319,19 @@ def test_a_missing_package_still_fails_after_four_attempts(run):
     "manager, install", [("dnf", "exec sleep 50"), *((manager, "exit 3") for manager in DOWNLOADS)]
 )
 def test_a_failed_installation_fails(run, install, manager):
+    """With the package manager's own status, or 1 where it was stopped."""
     done, _ = run(install=install, manager=manager, INSTALL_SECONDS=1)
-    assert done.returncode == 1
+    assert done.returncode == (3 if install == "exit 3" else 1)
     assert "downloaded but could not be installed" in done.stderr
 
 
 @pytest.mark.parametrize("left, seconds", [(1400, 1580), (5, 185)])
 def test_an_installation_may_last_until_shortly_before_the_job_ends(run, tmp_path, left, seconds):
-    run(args=["--place"])
+    run()
     (tmp_path / "bin/timeout").unlink()
     (tmp_path / "bin/timeout").write_text(f'#!/bin/sh\necho "$3" >>{tmp_path}/limits\n')
     (tmp_path / "bin/timeout").chmod(0o755)
-    (tmp_path / "run/install-deadline").write_text(f"{int(time.time()) + left}\n")
+    (tmp_path / "run/ci-install/deadline").write_text(f"{int(time.time()) + left}\n")
     done, _ = run()
     assert done.returncode == 0, done.stderr
     limit = int((tmp_path / "limits").read_text().splitlines()[-1])
@@ -344,7 +363,7 @@ def test_an_installation_may_last_until_shortly_before_the_job_ends(run, tmp_pat
         (
             "apt",
             [
-                "-c CONF update -qq -oAPT::Update::Error-Mode=any",
+                "-c CONF update -oAPT::Update::Error-Mode=any",
                 "-c CONF install -y --no-install-recommends --download-only -o Dir::Cache::archives=CACHE a b",
                 "-c CONF install -y --no-install-recommends -o Dir::Cache::archives=CACHE a b",
             ],
@@ -354,9 +373,129 @@ def test_an_installation_may_last_until_shortly_before_the_job_ends(run, tmp_pat
 def test_the_others_download_and_then_install_too(run, tmp_path, manager, expected):
     done, calls = run(manager=manager)
     assert done.returncode == 0, done.stderr
-    paths = {"CACHE": f"{tmp_path}/var/cache/ci-archives", "CONF": f"{tmp_path}/etc/apt/ci-install.conf"}
+    paths = {
+        "CACHE": f"{tmp_path}/var/cache/apt/archives",
+        "CONF": f"{tmp_path}/run/ci-install/apt.conf",
+    }
     assert calls == [re.sub("CACHE|CONF", lambda name: paths[name[0]], call) for call in expected]
+
+
+def test_an_image_that_empties_apts_directory_gets_another_one(run, tmp_path):
+    """Debian's and Ubuntu's images do that at each update, and keep no packages after it."""
+    clean = tmp_path / "etc/apt/apt.conf.d/docker-clean"
+    clean.parent.mkdir(parents=True)
+    clean.touch()
+    done, calls = run(manager="apt")
+    assert done.returncode == 0, done.stderr
+    assert all(f"archives={tmp_path}/var/cache/ci-archives " in call for call in calls[1:])
     assert not (tmp_path / "var/cache/ci-archives").exists()
+
+
+@pytest.mark.parametrize("image", [*IMAGES, *SPECIAL])
+def test_without_a_failure_the_sources_stay_as_they_are(run, tmp_path, image):
+    manager, path, text, _ = {**IMAGES, **SPECIAL}[image]
+    done, _ = run(manager=manager, image=image)
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / path).read_text() == text
+    changed = [str(file.relative_to(tmp_path)) for file in (tmp_path / "etc").rglob("*") if file.is_file()]
+    own = {"apk": "etc/apk/config", "zypper": "etc/zypp/zypp.conf.d/90-ci-mirrors.conf"}
+    assert set(changed) <= {path, own.get(manager, path)}
+
+
+# What each package manager says of a package that does not exist, and of an index that did not arrive.
+ABSENT = {
+    "dnf": ("No match for argument: a", 1, "Failed to download metadata (metalink: ...) for repository"),
+    "apk": ("  a (no such package):", 1, "WARNING: updating and opening https://x/main: timed out"),
+    "pacman": ("error: target not found: a", 1, "error: failed to synchronize all databases"),
+    "zypper": ("No provider of 'a' found.", 104, "Warning: Skipping repository 'x' because of the above"),
+    "xbps": (
+        "Package 'a' not found in repository pool.",
+        2,
+        "ERROR: [reposync] failed to fetch file `https://x/x86_64-repodata': Operation timed out",
+    ),
+    "apt": ("E: Unable to locate package a", 100, "W: Failed to fetch http://x/InRelease  Could not connect"),
+}
+
+
+@pytest.mark.parametrize("manager", ABSENT)
+def test_a_package_that_does_not_exist_fails_at_once(run, manager):
+    said, status, _ = ABSENT[manager]
+    done, calls = run(f'echo "{said}"; exit {status}', manager=manager, PAUSE_SECONDS=30)
+    assert done.returncode == status
+    assert said in done.stderr and "that does not exist here" in done.stderr
+    assert len(calls) == (2 if manager == "apt" else 1)
+
+
+@pytest.mark.parametrize("manager", ABSENT)
+def test_a_package_is_looked_for_again_when_an_index_did_not_arrive(run, tmp_path, manager):
+    said, status, trouble = ABSENT[manager]
+    (tmp_path / "said").write_text(f"{trouble}\n{said}\n")
+    again = tmp_path / "again"
+    done, _ = run(f"[ -e {again} ] || {{ : >{again}; cat {tmp_path}/said; exit {status}; }}", manager=manager)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "E: Package 'a' has no installation candidate",
+        "E: Version '9' for 'a' was not found",
+        "E: Couldn't find any package by glob 'a*'",
+    ],
+)
+def test_apt_has_other_words_for_it(run, said):
+    done, calls = run(f'echo "{said}"; exit 100', manager="apt", PAUSE_SECONDS=30)
+    assert (done.returncode, len(calls)) == (100, 2)
+
+
+ACTION = ROOT / "actions/install-packages/action.yml"
+
+
+def act(tmp_path, packages="", path="", **env):
+    """Run the action's step as a user without root and without sudo."""
+    step = ACTION.read_text(encoding="utf-8").split("      run: | # zizmor: ignore[github-env]\n")[1]
+    (tmp_path / "step.sh").write_text(re.sub("^ {8}", "", step, flags=re.MULTILINE))
+    programs = tmp_path / "bin"
+    if not programs.exists():
+        programs.mkdir()
+        for tool in TOOLS:
+            (programs / tool).symlink_to(shutil.which(tool))
+        (programs / "id").unlink()
+        (programs / "id").write_text("#!/bin/sh\necho 1000\n")
+        (programs / "id").chmod(0o755)
+    env = {
+        "PATH": f"{programs}{path}",
+        "PACKAGES": packages,
+        "GITHUB_ACTION_PATH": str(ACTION.parent),
+        "RUNNER_TEMP": str(tmp_path / "temp"),
+        "GITHUB_PATH": str(tmp_path / "path"),
+        **env,
+    }
+    return subprocess.run(
+        [programs / "sh", "-e", tmp_path / "step.sh"], check=False, env=env, capture_output=True, text=True
+    )
+
+
+def test_the_action_without_packages_needs_neither_root_nor_sudo(tmp_path):
+    (tmp_path / "temp").mkdir()
+    (tmp_path / "path").touch()
+    done = act(tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    place = tmp_path / "temp/ci-install"
+    assert (tmp_path / "path").read_text() == f"{place}/bin\n"
+    assert (place / "bin/ci-install").exists()
+    act(tmp_path, path=f":{place}/bin")
+    assert (tmp_path / "path").read_text() == f"{place}/bin\n"
+    done = act(tmp_path, packages="a\n b* ")
+    assert done.returncode == 1
+    assert "cannot install a b*: needs root or sudo" in done.stderr
+
+
+def test_the_action_only_warns_where_it_cannot_leave_the_command(tmp_path):
+    done = act(tmp_path)
+    assert done.returncode == 0
+    assert done.stdout.startswith("::warning::") and done.stderr == ""
+    assert act(tmp_path, packages="a").returncode == 1
 
 
 @pytest.mark.parametrize("image", IMAGES)
@@ -432,11 +571,11 @@ def test_the_others_take_a_slow_mirror_when_there_is_no_faster_one(run, tmp_path
 
 @pytest.mark.parametrize("manager", ["apk", "pacman"])
 def test_after_a_call_that_found_no_fast_mirror_the_first_attempt_is_not_cut_short(run, tmp_path, manager):
-    settled = {"apk": "etc/apk/config", "pacman": "run/ci-mirrors-settled"}[manager]
+    settled = {"apk": "etc/apk/config", "pacman": "run/ci-install/settled"}[manager]
     (tmp_path / settled).parent.mkdir(parents=True)
     (tmp_path / settled).write_text("")
-    (tmp_path / "etc").mkdir(exist_ok=True)
-    (tmp_path / "etc/ci-mirrors").write_text("http://only.example\n")
+    (tmp_path / "run/ci-install").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "run/ci-install/mirrors").write_text("http://only.example\n")
     done, calls = run("exec sleep 3", manager=manager, ATTEMPT_SECONDS=1)
     assert done.returncode == 0, done.stderr
     assert len(calls) == 2
@@ -463,16 +602,14 @@ def test_the_others_end_in_time_too(run):
 def test_an_index_that_does_not_arrive_fails_the_attempt(run):
     """apt-get update alone would only warn and go on with what it had."""
     done, calls = run(manager="apt", update="exit 100")
-    assert done.returncode == 1
-    assert len(calls) == 4 and all(
-        call.endswith("update -qq -oAPT::Update::Error-Mode=any") for call in calls
-    )
+    assert done.returncode == 100
+    assert len(calls) == 4 and all(call.endswith(" update -oAPT::Update::Error-Mode=any") for call in calls)
 
 
 def test_a_caller_may_accept_a_missing_index_as_before(run):
     done, calls = run(manager="apt", MISSING_INDEX="accept")
     assert done.returncode == 0, done.stderr
-    assert calls[0].endswith(" update -qq")
+    assert calls[0].endswith(" update")
 
 
 def test_the_settings_leave_a_slow_mirror_and_then_take_one():
@@ -502,7 +639,7 @@ def test_the_others_leave_a_silent_mirror_and_then_wait_as_they_always_did(manag
     assert written_by("patient", manager) in (
         "",
         r"[main]\n",
-        r'Acquire::Retries "0";\n#clear DPkg::Pre-Install-Pkgs;\n',
+        r'Acquire::Retries "0";\n',
     )
 
 
@@ -567,7 +704,7 @@ def test_the_default_bootstrap_installs_the_same_packages_through_the_script():
     default = " ".join(inputs(CPP)["bootstrap"]["default"].removeprefix(">-").split())
     assert DEFAULT.findall(text) == [default]
     packages = default.split("--no-install-recommends ")[1]
-    assert f"/usr/local/bin/ci-install {packages}' || inputs.bootstrap" in text
+    assert f"&& 'CI_MISSING_INDEX=accept ci-install {packages}' || inputs.bootstrap" in text
     assert text.count("env: &bootstrap\n") == 1 and text.count("env: *bootstrap\n") == 3
     assert text.count('run: sh -ec "$BOOTSTRAP"\n') == 4
 

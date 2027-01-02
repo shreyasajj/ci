@@ -47,7 +47,7 @@ echo "DRILL $image, $slowed at $rate KiB/s: exit status $status after $took s"
 
 named="$(sed -n '/Downloads given up, by mirror:/,$p' drill.log)"
 if [ "$expected" = fails ]; then
-  [ "$status" = 1 ]
+  [ "$status" != 0 ]
   [ "$took" -le $((seconds + 30)) ]
   grep -q 'ci-install: the packages could not be downloaded in' drill.log
   grep -q slow1 <<< "$named"
