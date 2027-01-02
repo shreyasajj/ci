@@ -215,6 +215,53 @@ jobs:
           test "$OUTCOME" = failure
           ! grep example.com /etc/hosts
 
+  # What blackhole-hosts does, step by step, because a pull request may not use the action: the host is
+  # out of reach for the runner, for builds and for containers, also for one that runs already.
+  blackhole-builds:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Everything is reached before
+        run: bash examples/blackhole/reach.sh open example.com
+      - name: Start a container
+        run: |
+          image="$(sed -n 's/.*image: //p' examples/blackhole/compose.yml)"
+          docker run -d --name before "$image" sleep 900
+          docker exec before wget -q -T 30 -O /dev/null https://example.com
+      - name: Blackhole the host
+        run: sh scripts/blackhole_hosts.sh workflow_dispatch example.com
+      - name: Only the host is cut off
+        run: bash examples/blackhole/reach.sh blocked example.com
+      - name: Also for the container that runs already
+        run: |
+          docker exec before wget -q -T 30 -O /dev/null https://github.com
+          ! docker exec before wget -q -T 30 -O /dev/null https://example.com
+
+  # The input left empty: nothing is cut off, and nothing of the runner has changed.
+  blackhole-off:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: blackhole-off
+      source: example
+      blackhole-hosts: ""
+      lint: |
+        everything is reached: bash examples/blackhole/reach.sh open example.com
+        no rule: ! sudo iptables-save | grep -- '--dport 53'
+        no resolver setting: ! test -e /run/systemd/resolved.conf.d/blackhole-hosts.conf
+      dependency-review: false
+
   # In a container before its bootstrap, on the runner, and in python.yml: the listed host cannot be
   # reached, another can.
   blackhole-container:
@@ -266,4 +313,25 @@ jobs:
       lint: |
         listed: ! curl --silent --show-error --max-time 10 https://example.com
         not listed: curl --silent --show-error --max-time 10 --output /dev/null https://github.com
+        builds and containers: bash ../blackhole/reach.sh blocked example.com
+      dependency-review: false
+
+  # The image python.yml builds itself: without the host, and without layers from a run that had it.
+  blackhole-image:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/python.yml
+    with:
+      name: blackhole-image
+      source: example
+      working-directory: examples/python
+      blackhole-hosts: example.com
+      lint: ""
+      image-context: ../blackhole
+      image-target: cut-off
+      image-tag: blackhole-image
+      image-build-args: |
+        HOST=example.com
+      integration: tests/integration
       dependency-review: false
