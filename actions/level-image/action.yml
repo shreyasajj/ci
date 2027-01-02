@@ -27,6 +27,11 @@ inputs:
       Scope of the cache in the repository's GitHub Actions cache. Empty means level-image-<tag>,
       shared by every job and run that builds the same tag.
     default: ""
+  no-cache:
+    description: >-
+      "true" builds every layer anew and neither reads nor writes the cache: a layer from it would
+      hide that a host the build needs is out of reach.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -83,8 +88,9 @@ runs:
         push: false
         provenance: false
         sbom: false
-        cache-from: type=gha,scope=${{ steps.paths.outputs.scope }}
-        cache-to: type=gha,mode=max,scope=${{ steps.paths.outputs.scope }},ignore-error=true
+        no-cache: ${{ inputs.no-cache }}
+        cache-from: ${{ inputs.no-cache != 'true' && format('type=gha,scope={0}', steps.paths.outputs.scope) || '' }}
+        cache-to: ${{ inputs.no-cache != 'true' && format('type=gha,mode=max,scope={0},ignore-error=true', steps.paths.outputs.scope) || '' }}
 
     - name: Name the image for the rest of the job
       shell: bash

@@ -144,7 +144,7 @@ on:
       blackhole-hosts:
         description: >-
           Newline list of full host names (subdomains are other hosts) that every job cannot reach,
-          for outage drills. Refused unless the run is manual or scheduled. Empty means none.
+          for outage drills. Without container, neither can the image builds and containers a job starts. Refused unless the run is manual or scheduled. Empty means none.
         type: string
         default: ""
       runs-on:
